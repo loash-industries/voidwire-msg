@@ -1,0 +1,14 @@
+{
+  "name": "quilt-relay-examples",
+  "version": "1.0.0",
+  "scripts": {
+    "generate": "node --experimental-strip-types --no-warnings generate.ts",
+    "read": "node --experimental-strip-types --no-warnings read-thread.ts"
+  },
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@mysten/bcs": "^2.1.4",
+    "@noble/hashes": "^2.5.1"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "note": "Test keys for this example only. In a real deployment DEKs come from Seal and never leave the client.",
+  "quilt_blob_id": "0x75025621bef2b9aaf1b5f2ca006dba82106445ff228f2a81754948e0f8baf00d",
+  "relay_public_key": "0x019914c818621f619ecc9a53e90684cd5ff3e5a0740d3b85494eb8347b138262",
+  "threads": {
+    "ops": {
+      "thread_id": "0x01ebb6caa16d0a4f57bb988123a19b73e0119fc2eab15958e0164ed943aa000b",
+      "dek_v0": "0xf57854db91aab2c0e3179e68d71287e20bee3b90a65134cec51860d54dedf476",
+      "members": [
+        "0xd5dd15a2b295ccbb32af468c981e8db96e92e48230c3730cdd5af2fdb2575cba",
+        "0x58633264639407cc4790c54cf1a1f00f34c417aacc9a411b664dc6d37619bb6e",
+        "0xa5433e81ace3c8f02bd840af70d684af4727fb82d9e804c63b20631f2c89b59e"
+      ]
+    },
+    "dm": {
+      "thread_id": "0xbcb6821ceacfbc87e62039b04395580bd04b5b8d7bcfc1ea19b981abb27690e0",
+      "dek_v0": "0x25e0b9af8622ccfadf4d32300acb7c8ced32f8e28973dd0eda2d741399e97939",
+      "members": [
+        "0xd5dd15a2b295ccbb32af468c981e8db96e92e48230c3730cdd5af2fdb2575cba",
+        "0x58633264639407cc4790c54cf1a1f00f34c417aacc9a411b664dc6d37619bb6e"
+      ]
+    }
+  },
+  "users": {
+    "alice": "0xd5dd15a2b295ccbb32af468c981e8db96e92e48230c3730cdd5af2fdb2575cba",
+    "bob": "0x58633264639407cc4790c54cf1a1f00f34c417aacc9a411b664dc6d37619bb6e",
+    "carol": "0xa5433e81ace3c8f02bd840af70d684af4727fb82d9e804c63b20631f2c89b59e"
+  }
+}
