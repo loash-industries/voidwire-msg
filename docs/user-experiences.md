@@ -1,6 +1,6 @@
 # What users see
 
-This page lists the messaging experiences a user has in an app built on Quilt Relay, for conversations tied to their own address and to the Armature OUs they belong to. Each section says what the user does, what they see, and what happens underneath. Numbers in brackets point at sections of the [spec](../spec/quilt-relay-spec.md), Draft v0.2.
+This page lists the messaging experiences a user has in an app built on Quilt Relay, for conversations tied to their own address and to the Armature OUs they belong to. Each section says what the user does, what they see, and what happens underneath. Numbers in brackets point at sections of the [spec](../spec/quilt-relay-spec.md), Draft v0.4.
 
 ## Two kinds of conversation
 
@@ -9,23 +9,16 @@ This page lists the messaging experiences a user has in an app built on Quilt Re
 | Direct message or group | A list of addresses kept on the Thread object | The user's address is in that list (6.1) |
 | OU channel | Every governance member of one Armature OU | `ou::is_governance_member`, checked live each time a key is requested (6.1) |
 
-A user can be in any number of both. OU channels only work for board-governed OUs. A staked OU can't have one, because `is_governance_member` is always false there (open question 10).
+A user can be in any number of both. OU channels only work for board-governed OUs. A staked OU can't have one yet, because `is_governance_member` is always false there. Thread scopes can be added in package upgrades, and the planned next one covers OUs governed by delegated voting, where anyone whose voting power meets the OU's threshold is a member (6.1).
 
 ## 1. Signing in
 
-- The user connects a wallet and signs one readable message:
-
-  ```
-  Quilt Relay session
-  Address: <their address>
-  Session key: <new session key>
-  Expires: <24 hours from now>
-  ```
-
-- After that the app signs every message with the session key, so there's no prompt per message. A session lasts 24 hours by default and at most 7 days (5.2).
-- Today there's a second prompt, for the Seal session key that unlocks conversation keys. Getting this down to one prompt is open question 3.
-- The user never needs SUI or WAL. The relay pays for storage and sponsors every transaction the user makes (7.4).
-- When the session runs out, the app asks for a new signature. The relay turns away anything signed with an expired session.
+- The user connects a wallet and approves one signature. It authorizes a Seal session key, which both unlocks conversation keys and signs the user's messages to gateways (5.2, 8.3).
+- After that the app signs every message with the session key, so there's no prompt per message.
+- Seal limits how long that session lasts, currently 30 minutes, so the app asks for one signature again when it runs out. An app that would rather prompt less can use a longer Quilt Relay session of up to 7 days for gateways, at the cost of a separate prompt when it needs a conversation key it hasn't cached.
+- The same session works with every gateway, so a user whose conversations live on different gateways still signs in once.
+- The user never needs SUI or WAL. Each conversation's gateway pays for storage, and a gateway sponsors every transaction the user makes (7.4).
+- When the session runs out, the app asks for a new signature. Gateways turn away anything signed with an expired session.
 
 ## 2. The conversation list
 
@@ -38,15 +31,15 @@ The app gets the list from the indexer, which follows Thread objects and members
 
 After time away, the app finds conversations with new activity by testing each new quilt's filter for the user's conversations, their address and their OUs (5.7). It then loads only the quilts that match.
 
-Unread counts come from comparing the newest sequence number in each conversation with the last one the user read. Mentions of the user's address, or of an OU they're in, can be badged once the app decrypts the new messages. The relay can't see mentions, because they're inside the encrypted message.
+Unread counts come from comparing the newest sequence number in each conversation with the last one the user read. Mentions of the user's address, or of an OU they're in, can be badged once the app decrypts the new messages. Gateways can't see mentions, because they're inside the encrypted message.
 
 ## 3. Reading a conversation
 
-- Opening a conversation shows the newest 50 messages. Scrolling up loads earlier pages (8.2). Recent pages come from the relay. Older ones come from Walrus, through an indexer or straight from the chain.
+- Opening a conversation shows the newest 50 messages. Scrolling up loads earlier pages (8.2). Recent pages come from the conversation's gateway, or from any other gateway the app prefers. Older ones come from Walrus, through an indexer or straight from the chain. Every gateway publishes the messages it accepts on a public feed, so any gateway that follows it shows the newest messages too.
 - New messages arrive live over a WebSocket while the app is open.
-- Each message shows its sender's address, its time and the message it replies to. Before showing anything, the app checks the sender's signature, their session and the relay's receipt.
-- Messages are ordered by the relay's sequence number. If one is missing, the app shows a marker in its place, for example "1 message missing" between 41 and 43 (5.5).
-- New members can read the whole history from before they joined (6.1, open question 4).
+- Each message shows its sender's address, its time and the message it replies to. Before showing anything, the app checks the sender's signature and their session, that the gateway that accepted the message is the one the conversation named at the time and, once it's stored, that the same gateway announced it on Sui, and that the sender was a member when the gateway received the message (8.2).
+- Messages are ordered by the gateway's sequence number, within each stretch of time the conversation spent on one gateway. If one is missing, the app shows a marker in its place, for example "1 message missing" between 41 and 43 (5.5).
+- New members can read the whole history from before they joined (6.1).
 - History goes back as far as storage lasts. That's one year by default, longer if the operator renews (7.6).
 
 ## 4. Sending a message
@@ -54,7 +47,7 @@ Unread counts come from comparing the newest sequence number in each conversatio
 In v1 a user can send:
 
 - text, plain or markdown
-- a reply to another message in the same conversation
+- a reply to another message in the same conversation. Which message it replies to is public, so any gateway can show the conversation's reply structure and load one reply chain on its own, but the text and files stay private (5.2)
 - mentions of addresses and OUs
 - file attachments (section 5)
 
@@ -63,35 +56,36 @@ A message passes through four states, and the app can show each one (4.1).
 | State | What it means | What the user might see |
 |---|---|---|
 | Queued | Saved in the device's outbox. Survives going offline or closing the app | Sending |
-| Accepted | The relay signed a receipt and pushed the message to every member online | Sent |
-| Sealed | Stored on Walrus and announced on Sui. Readable without the relay | Stored |
+| Accepted | The conversation's gateway gave it a place in the conversation and published it on its feed, which reaches every member online. The place is provisional until it's stored | Sent |
+| Sealed | Stored on Walrus and announced on Sui. Readable without any gateway | Stored |
 | Expired | Its storage period has ended | Gone from history |
 
 - Sealing can take up to 12 hours when traffic is low, because a quilt waits until it's full or 12 hours old (7.3). Other members see the message as soon as it's accepted, so the wait only delays the "stored" mark.
 - Retries are automatic and safe. A resend reuses the same message ID, so it never shows up twice (8.1).
-- If a message still isn't sealed 12 hours after acceptance, plus a grace period, the app warns the user and resubmits it. The receipt is proof the relay accepted it.
-- Default limits are 30 messages a minute and 5 MB a day per address, and 16 KiB per message once encrypted. A 1,800-character message uses about 2 KB of that (7.7).
+- If a message still isn't sealed 12 hours after acceptance, plus a grace period, the app warns the user and resubmits it. There's no signed proof that the gateway took it, so if it keeps happening the fix is to move the conversation to another gateway.
+- Each gateway sets its own limits. On the public gateway they're 30 messages a minute and 5 MB a day per address, and 16 KiB per message once encrypted, not counting files. The 5 MB covers messages and files together. A 1,800-character message uses about 2 KB (7.7).
 - On an OU channel, if a board member has been removed since the channel's key was made, the app rotates the key before sending. That's a sponsored Sui transaction, so the wallet asks the user to approve it, but it costs them nothing (5.4, 8.3).
 
 ## 5. Attachments
 
-- A message can carry files, up to 100 MB per message by default (5.10).
-- Recipients see each file's name, type and size, which travel inside the encrypted message. The file downloads when they open it. The relay and the public only see how many chunks there are and how big they are.
-- Until the message is sealed, the file comes from the relay. After that it comes from Walrus. Either way the app checks every chunk and the whole file, so a damaged or swapped file fails instead of opening.
-- Files download in 4 MiB pieces, so a large download can resume.
+- A message and its files fit in 5 MB together by default (5.10). On the public gateway that's also the whole day's allowance for one address, so one full-size file uses a day's quota (7.7).
+- Recipients see each file's name, type and size, which travel inside the encrypted message. The file downloads when they open it. The gateway and the public only see how many chunks there are and how big they are.
+- Until the message is sealed, the file comes from the conversation's gateway. After that it comes from Walrus. Either way the app checks every chunk and the whole file, so a damaged or swapped file fails instead of opening.
+- Files download in 4 MiB pieces, so at the default limit a file is at most two pieces.
 - Forwarding a file to another conversation means uploading it again in v1.
 
 ## 6. Starting and managing conversations
 
 | Action | Who can do it | What happens |
 |---|---|---|
-| Start a DM or group | Anyone | Creates a Thread with the chosen addresses. The creator is its admin |
+| Start a DM or group | Anyone | Creates a Thread with the chosen addresses, homed on the public gateway or one whose URL the creator enters. The creator is an admin, and in a DM both people are |
 | Start an OU channel | Anyone | Creates a Thread scoped to the OU. Its members are the OU's governance members |
 | Add people to a DM or group | An admin | They can read the whole history straight away |
 | Remove people from a DM or group | An admin | The key rotates in the same transaction. They can no longer open the conversation, history included |
 | Leave a DM or group | Any member | Same as being removed |
+| Move a conversation to another gateway | An admin. For an OU channel, any governance member | New messages go to the new gateway. History stays where it is and still loads (section 11) |
 
-Each action is one Sui transaction the relay sponsors. The wallet asks for approval, but the user pays nothing. Quotas on creating threads and a daily sponsorship cap apply (7.4, 7.7).
+Each action is one Sui transaction a gateway sponsors. The wallet asks for approval, but the user pays nothing. Quotas on creating threads and a daily sponsorship cap apply (7.4, 7.7).
 
 Anything a removed member's device already decrypted and saved stays with them. Rotation only protects messages sent after they left (9).
 
@@ -110,15 +104,16 @@ On a new device, or to make a backup, the app can pull every message the user ca
 3. It downloads those conversations' messages from Walrus. For a big sync it fetches whole quilts instead of one message at a time.
 4. It checks, decrypts and decompresses each message and saves it on the device.
 
-[consuming.md](consuming.md#request-2-everything-a-user-can-read) draws this as a sequence diagram. The same sync works with the relay offline, by rebuilding each conversation from Sui and Walrus alone (5.11). That's slower, but it doesn't depend on anyone's database. Messages that were accepted but not yet sealed only exist on the relay, so a sync while the relay is down can show them as missing for up to 12 hours.
+[consuming.md](consuming.md#request-2-everything-a-user-can-read) draws this as a sequence diagram. The same sync works with every gateway offline, by rebuilding each conversation from Sui and Walrus alone (5.11). That's slower, but it doesn't depend on anyone's database. Messages that were accepted but not yet sealed live on the conversation's gateway and on any gateway that follows its feed, so a sync can only miss them if all of those are down.
 
 ## 9. What others can see
 
 | Who | Can see | Can't see |
 |---|---|---|
 | Other members | Everything in the conversation | |
-| The relay operator | Who sends to which conversation and when, the member list, OU claims, IP addresses and sizes | Message text, file names or file contents |
-| Anyone else | The sender, conversation ID and time of each message, sizes, and whether an address or OU appears in a given quilt | Message text, file names or file contents |
+| The conversation's gateway operator | Who sends to which conversation and when, the member list, OU claims, IP addresses and sizes | Message text, file names or file contents |
+| Other gateways | The same as anyone else | Message text, file names or file contents |
+| Anyone else | The sender, conversation ID and time of each message as soon as it's accepted, sizes, and whether an address or OU appears in a given quilt | Message text, file names or file contents |
 | A removed member | Messages they decrypted, or whose keys they kept, before removal | Anything sent after they left |
 
 Messages can't be edited or deleted in v1. They stay on Walrus until their storage period ends.
@@ -128,30 +123,43 @@ Messages can't be edited or deleted in v1. They stay on Walrus until their stora
 | Situation | What the user sees |
 |---|---|
 | A message uses a kind the app doesn't know | A placeholder in its place asking them to update the app (5.9) |
-| A message fails its signature or receipt check | It isn't shown as a normal message. The app marks it as failed |
+| A message fails its signature or gateway check | It isn't shown as a normal message. The app marks it as failed |
+| The sender wasn't a member when it was received | The app marks it as from a non-member |
+| The conversation's gateway is one the app has no address for | A prompt to enter the gateway's URL |
 | A message is missing from the sequence | A "message missing" marker in its place |
 | The session has expired | A prompt to sign in again |
 | Too many messages or bytes today | An error saying to try again later |
+| The gateway needs a paid plan or API key | An error from the app saying the conversation's gateway needs payment, with a way to move the conversation if they're an admin |
+| The conversation moved to another gateway while they were sending | Nothing. The app re-sends to the new gateway |
+| The conversation's gateway has shut down | Sending fails. Admins get a way to move the conversation. Others see who to ask |
 | A message or file is too big | An error when they try to send it |
 | A message isn't stored after 12 hours | A warning, and the app resubmits it |
 | The key rotated while they were sending | Nothing. The app fetches the new key and sends again |
 | They were removed from the conversation | The conversation won't open |
 | History older than the storage period | The conversation starts at the oldest message still stored |
 
+## 11. Gateways
+
+A gateway is the service that accepts a conversation's messages, sends them live and stores them on Walrus. Anyone can run one, and they all follow the same protocol. Most users never see the word. They see it when:
+
+- **Starting a conversation.** It goes on the free public gateway unless the user enters another gateway's URL. Nothing on chain lists gateways, so a URL is how users pick one.
+- **Reading.** Reading never depends on the conversation's gateway. Any gateway, indexer or the app itself can load history, and any gateway that follows the conversation's gateway's feed shows new messages live. The conversation's gateway only matters for sending.
+- **A gateway charges.** Some gateways charge apps or users for API use in compute units. The public gateway is free, with lower limits. Reading history from Walrus never goes through a gateway, so nobody pays to read their own messages (7.7).
+- **A conversation moves.** An admin can move a conversation to another gateway, for example to get higher limits. Members' apps switch on their own. Messages from before the move stay where they were and keep loading, and the order stays correct (5.12).
+- **Storage renewal.** The gateway renews stored messages as its policy says. Users never renew anything. Some gateways sell longer storage (7.6).
+- **A gateway shuts down.** Nothing on chain marks it. Sending fails, and an admin moves the conversation. Its stored history stays readable until its storage runs out (7.6).
+
 ## Not in v1
 
 - Editing, deleting and reacting to messages. The message kinds are reserved for phase 2 (5.3).
 - Conversation names and topics. `ThreadMeta` is reserved for phase 2.
-- Hiding from the public who talks to whom. Private threads are phase 2.
+- Hiding from the public who talks to whom, or which message replies to which. Private threads are phase 2.
 - Forwarding an attachment without uploading it again.
-- Loading one reply chain without the rest of the conversation (open question 15).
 
 ## Gaps this list turns up
 
 1. **Conversation names.** v1 has nowhere to store a name. An OU can have several channels, so the list can't tell them apart. Moving `ThreadMeta` (kind 5) into v1 would fix that.
 2. **Who can create OU channels.** Anyone can create a channel scoped to any OU, and it would appear in every board member's list. `create` with OU scope should probably require the caller to be a governance member.
-3. **Attachment quota.** Attachments count toward the 5 MB daily byte quota, so the 100 MB attachment limit can't actually be reached with default settings (open question 13).
-4. **Notifications while the app is closed.** The relay only pushes over a WebSocket while the app is open. There's no push notification path, and the relay can't see mentions to trigger one.
-5. **Read position across devices.** Unread counts and the last-read point live on each device. Nothing syncs them.
-6. **Two wallet prompts at sign-in** (open question 3).
-7. **OU channels only cover board-governed OUs** (open question 10).
+3. **Notifications while the app is closed.** A gateway only pushes over a WebSocket while the app is open. There's no push notification path, and the gateway can't see mentions to trigger one.
+4. **Read position across devices.** Unread counts and the last-read point live on each device. Nothing syncs them.
+5. **OU channels only cover board-governed OUs** until a delegated-voting scope is added (6.1).

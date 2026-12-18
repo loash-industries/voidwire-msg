@@ -1,43 +1,47 @@
 # Example quilt
 
-This builds one sealed quilt exactly as the spec describes, then reads it back the way a client would. Everything comes from fixed seeds, so every run produces the same bytes.
+This builds one sealed quilt exactly as the spec (Draft v0.4) describes, then reads it back the way a client would. Everything comes from fixed seeds, so every run produces the same bytes.
 
-The scenario has three users and two threads:
+The scenario has one gateway, three users and two threads:
 
-- `ops` is scoped to an Armature OU and has alice, bob and carol. It continues from quilt 41, so its messages here are seq 17 to 20.
-- `dm` is between alice and bob, and starts in this quilt at seq 1.
+- `ops` is scoped to an Armature OU and has alice, bob and carol. It has always been homed on this gateway (term 0) and continues from quilt 41, so its messages here are 0.17 to 0.20.
+- `dm` is between alice and bob. It started on another gateway and moved here an hour ago, so this gateway serves term 1 and its messages start at 1.1. The reader accepts their positions only because the Thread object names this gateway for term 1, and this gateway's `GatewayCap` head is this quilt.
 
 The six messages cover the main cases:
 
-| Thread | Seq | From | What it shows |
+| Thread | Position | From | What it shows |
 |---|---|---|---|
-| ops | 17 | alice | A longer message that zstd shrinks, with an OU mention |
-| ops | 18 | bob | A reply (`reply_to`) |
-| dm | 1 | bob | A second thread in the same quilt |
-| dm | 2 | alice | A reply in that thread |
-| ops | 19 | carol | An attachment, `route.png`, stored as two chunk patches |
-| ops | 20 | alice | App-specific kind 0x8001 with an extension, which readers show as unsupported |
+| ops | 0.17 | alice | A longer message that zstd shrinks, with an OU mention |
+| ops | 0.18 | bob | A reply. `reply_to` is in the plaintext envelope |
+| dm | 1.1 | bob | A second thread in the same quilt, in its second term |
+| dm | 1.2 | alice | A reply in that thread |
+| ops | 0.19 | carol | An attachment, `route.png`, stored as two chunk patches |
+| ops | 0.20 | alice | App-specific kind `com.example.fleet-ping` with an extension, which readers show as unsupported |
 
-The attachment uses 4,096-byte chunks so the example has more than one chunk. The default is 4 MiB.
+The attachment uses 4,096-byte chunks so the example has more than one chunk. The default is 4 MiB, and a message with all its attachments is at most 5 MB.
+
+Messages are signed with auth type `session`. The SDK's default is `seal-session`, which reuses the Seal session key's wallet signature, but Seal's message format is pinned in M0, so the example uses the delegation text the spec defines.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `protocol.ts` | BCS types for every record in spec section 5, plus signing, encryption, filter and quilt-planning helpers |
+| `protocol.ts` | BCS types for every record in spec section 5, with no enums, plus record encoding by type name and version, signing, encryption, filter and quilt-planning helpers |
 | `generate.ts` | Builds the quilt and writes the outputs below |
-| `read-thread.ts` | Parses `~meta`, tests the filter, then verifies, decrypts and decompresses one user's messages |
+| `read-thread.ts` | Parses `~meta`, tests the filter, then verifies, decrypts and decompresses one user's messages. It checks signatures against the stored bytes without re-encoding, checks that each sender was a member when the message was received, and shows anything it doesn't know as unsupported |
 | `quilt-example.json` | The whole example as an object of objects: Sui state, the quilt with each patch decoded, and the decrypted threads |
 | `out/quilt-42/*.bin` | Each patch's exact `Record` bytes, usable as test vectors |
-| `out/keys.json` | The example's thread keys and addresses |
+| `out/keys.json` | The example's thread keys, addresses, and the `GatewayCap` and Thread fields a reader would get from Sui |
 
 `quilt-example.json` has three top-level parts:
 
 ```
 sui
-  threads           Thread objects by object ID: scope, members, key versions
-  shard_heads       ShardHead before and after this quilt
+  gateway_caps      GatewayCap objects: head and directory before and after this quilt
+  threads           Thread objects by object ID: scope, members, key versions, gateway history
   events            the QuiltSealed event, filter included
+feed
+  <subject>         the .sealed item for each thread: msg_id to QuiltPatchId
 walrus
   quilts
     <blob_id>       symbol size, columns, billed units
@@ -46,16 +50,18 @@ walrus
 decrypted_threads
   <thread_id>
     messages
-      <seq>         what the reader sees after decrypting
+      <term.seq>    what the reader sees after decrypting
 ```
 
 ## What's real and what isn't
 
-The records, signatures, receipts, encryption, compression, chunk digests, filter and column plan are all real, and `read-thread.ts` checks every one of them.
+The records, signatures, positions, encryption, compression, chunk digests, filter and column plan are all real, and `read-thread.ts` checks every one of them.
 
 A few things are stand-ins:
 
-- **Blob IDs** are placeholders. Real ones come out of Walrus encoding.
+- **Blob IDs and object IDs** are placeholders. Real ones come out of Walrus encoding and Sui.
+- **GatewayCaps and Thread objects** are read from `out/keys.json` instead of from Sui.
+- **QuiltPatchIds and transaction digests** in the feed items are placeholders.
 - **Thread keys** are in `out/keys.json` in plain text. In a real deployment they're Seal-encrypted on the Thread object and only reach members' clients.
 - **Wallet signatures** come from Ed25519 keys made from fixed seeds. They use the real Sui personal-message format, so a Sui verifier would accept them.
 - **Nonces** come from fixed seeds so the output is reproducible. Real clients must use random nonces.

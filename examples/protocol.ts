@@ -1,65 +1,89 @@
 // BCS types, digests, crypto and quilt-planning helpers for the Quilt Relay
-// protocol, following spec/quilt-relay-spec.md section 5. Example code, not
+// protocol, following spec/quilt-relay-spec.md section 5 (Draft v0.4). Example code, not
 // the production SDK.
 
 import { bcs } from '@mysten/bcs';
 import { blake2b } from '@noble/hashes/blake2.js';
 import { createCipheriv, createDecipheriv, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 
-// ---------- BCS types (spec 5.2 to 5.11) ----------
+// ---------- BCS types (spec 5 to 5.11) ----------
+// No BCS enums anywhere: every choice is a name string followed by
+// length-prefixed bytes, so readers can skip what they don't know (spec 5, 5.9).
 
 const Address = bcs.bytes(32);
 const MsgId = bcs.bytes(16);
 const BlobId = bcs.bytes(32);
 
+export const Extension = bcs.struct('Extension', { name: bcs.string(), critical: bcs.bool(), data: bcs.byteVector() });
+const Ext = bcs.vector(Extension);
+
 export const ChunkInfo = bcs.struct('ChunkInfo', { size: bcs.u32(), digest: bcs.bytes(32) });
+export const DictRef = bcs.struct('DictRef', { blob_id: BlobId, digest: bcs.bytes(32) });
 
 export const Delegation = bcs.struct('Delegation', {
+  version: bcs.u16(),
   sender: Address,
-  session_public_key: bcs.bytes(32),
+  session_key_scheme: bcs.string(),
+  session_public_key: bcs.byteVector(),
   expires_at_ms: bcs.u64(),
   wallet_signature: bcs.byteVector(),
 });
 
-export const Auth = bcs.enum('Auth', {
-  Wallet: bcs.struct('WalletAuth', { signature: bcs.byteVector() }),
-  Session: bcs.struct('SessionAuth', { delegation: Delegation, signature: bcs.bytes(64) }),
+// The Seal session key's delegation, reused for gateways (auth type "seal-session").
+// The wallet signs Seal's own session key message, whose exact format is pinned in M0.
+export const SealDelegation = bcs.struct('SealDelegation', {
+  version: bcs.u16(),
+  sender: Address,
+  package_id: Address,
+  creation_time_ms: bcs.u64(),
+  ttl_min: bcs.u16(),
+  session_key_scheme: bcs.string(),
+  session_public_key: bcs.byteVector(),
+  wallet_signature: bcs.byteVector(),
 });
 
+// Auth { type, data }: data is BCS of SessionAuth ("seal-session" or "session") or WalletAuth ("wallet").
+// SessionAuth.delegation is BCS of SealDelegation or Delegation, matching the auth type.
+export const Auth = bcs.struct('Auth', { type: bcs.string(), data: bcs.byteVector() });
+export const SessionAuth = bcs.struct('SessionAuth', { delegation: bcs.byteVector(), signature: bcs.byteVector() });
+export const WalletAuth = bcs.struct('WalletAuth', { signature: bcs.byteVector() });
+
 const headerFields = {
-  version: bcs.u8(),
+  version: bcs.u16(),
+  gateway: Address,
   msg_id: MsgId,
   thread_id: Address,
   sender: Address,
   created_at_ms: bcs.u64(),
+  reply_to: bcs.option(MsgId), // public (spec 5.2)
   key_version: bcs.u32(),
-  flags: bcs.u8(),
-  dict_id: bcs.u32(),
+  cipher: bcs.string(),
+  compression: bcs.string(),
+  dict: bcs.option(DictRef),
   chunks: bcs.vector(ChunkInfo),
+  ext: Ext,
 };
 
-// The AAD: header fields, version through chunks (spec 5.3).
+// The AAD: header fields, version through ext (spec 5.3).
 export const EnvelopeHeader = bcs.struct('EnvelopeHeader', headerFields);
 // What the sender signs: everything but auth (spec 5.2).
 export const EnvelopeUnsigned = bcs.struct('EnvelopeUnsigned', {
   ...headerFields,
-  nonce: bcs.bytes(12),
+  nonce: bcs.byteVector(),
   ciphertext: bcs.byteVector(),
 });
 export const Envelope = bcs.struct('Envelope', {
   ...headerFields,
-  nonce: bcs.bytes(12),
+  nonce: bcs.byteVector(),
   ciphertext: bcs.byteVector(),
   auth: Auth,
 });
 
-export const Extension = bcs.struct('Extension', { tag: bcs.u16(), critical: bcs.bool(), data: bcs.byteVector() });
-
 export const Content = bcs.struct('Content', {
-  kind: bcs.u16(),
-  reply_to: bcs.option(MsgId),
+  kind: bcs.string(),
+  version: bcs.u16(),
   data: bcs.byteVector(),
-  extensions: bcs.vector(Extension),
+  ext: Ext,
 });
 
 export const AttachmentRef = bcs.struct('AttachmentRef', {
@@ -69,95 +93,118 @@ export const AttachmentRef = bcs.struct('AttachmentRef', {
   mime: bcs.string(),
   size: bcs.u64(),
   plaintext_hash: bcs.bytes(32),
-  key: bcs.bytes(32),
+  key: bcs.byteVector(),
+  ext: Ext,
 });
 
-export const Principal = bcs.enum('Principal', { Address: Address, Ou: Address });
+export const Principal = bcs.struct('Principal', { type: bcs.string(), id: bcs.byteVector() });
 
 export const Text = bcs.struct('Text', {
-  format: bcs.u8(),
+  format: bcs.string(),
   text: bcs.string(),
   attachments: bcs.vector(AttachmentRef),
   mentions: bcs.vector(Principal),
 });
 
-export const ReceiptUnsigned = bcs.struct('ReceiptUnsigned', {
-  relay: Address,
-  msg_id: MsgId,
-  thread_id: Address,
+// The envelope is kept as its exact bytes. The position after it is the gateway's
+// word, vouched for when the gateway announces the quilt with its GatewayCap (spec 5.5).
+export const StoredMessage = bcs.struct('StoredMessage', {
+  envelope: bcs.byteVector(),
+  gateway: Address,
+  term: bcs.u32(),
   seq: bcs.u64(),
   received_at_ms: bcs.u64(),
+  ext: Ext,
 });
-export const Receipt = bcs.struct('Receipt', {
-  relay: Address,
-  msg_id: MsgId,
-  thread_id: Address,
-  seq: bcs.u64(),
-  received_at_ms: bcs.u64(),
-  signature: bcs.bytes(64),
-});
-
-export const StoredMessage = bcs.struct('StoredMessage', { envelope: Envelope, receipt: Receipt });
 
 export const AttachmentChunk = bcs.struct('AttachmentChunk', {
   msg_id: MsgId,
   index: bcs.u16(),
-  nonce: bcs.bytes(12),
+  nonce: bcs.byteVector(),
   ciphertext: bcs.byteVector(),
 });
 
-export const Filter = bcs.struct('Filter', { kind: bcs.u8(), k: bcs.u8(), salt: bcs.bytes(16), bits: bcs.byteVector() });
+export const Filter = bcs.struct('Filter', { type: bcs.string(), data: bcs.byteVector() });
+export const BloomFilter = bcs.struct('BloomFilter', { k: bcs.u8(), salt: bcs.bytes(16), bits: bcs.byteVector() });
 
 export const ThreadEntry = bcs.struct('ThreadEntry', {
   thread_id: Address,
   prev_blob_id: bcs.option(BlobId),
+  term: bcs.u32(),
   first_seq: bcs.u64(),
   last_seq: bcs.u64(),
   msg_ids: bcs.vector(MsgId),
+  ext: Ext,
 });
 
-export const QuiltMeta = bcs.struct('QuiltMeta', {
-  version: bcs.u8(),
-  relay: Address,
+// The link prefix of every version of `meta` (spec 5.9). A reader that doesn't
+// know a meta version decodes just this and keeps walking both chains.
+const metaPrefix = {
+  gateway: Address,
   quilt_seq: bcs.u64(),
-  shard: bcs.u16(),
-  shard_count: bcs.u16(),
   prev_blob_id: bcs.option(BlobId),
   first_received_ms: bcs.u64(),
   last_received_ms: bcs.u64(),
   message_count: bcs.u32(),
   threads: bcs.vector(ThreadEntry),
-  filter: Filter,
-});
+};
+export const QuiltMetaLink = bcs.struct('QuiltMetaLink', metaPrefix);
+export const QuiltMeta = bcs.struct('QuiltMeta', { ...metaPrefix, filter: Filter, ext: Ext });
 
 export const DirectoryEntry = bcs.struct('DirectoryEntry', {
   thread_id: Address,
   last_blob_id: BlobId,
   last_quilt_seq: bcs.u64(),
+  term: bcs.u32(),
   last_seq: bcs.u64(),
+  ext: Ext,
 });
 
-export const ShardDirectory = bcs.struct('ShardDirectory', {
-  relay: Address,
-  shard: bcs.u16(),
+// One bucket of a gateway's thread directory, patch ~dir.<bucket> (spec 5.11).
+export const Directory = bcs.struct('Directory', {
+  gateway: Address,
+  bucket: bcs.u16(),
+  bucket_count: bcs.u16(),
   as_of_quilt_seq: bcs.u64(),
   prev_directory: bcs.option(BlobId),
   threads: bcs.vector(DirectoryEntry),
+  ext: Ext,
 });
 
 export const RECORD_MAGIC = 0x534d;
+export const RECORD_FORMAT = 1;
 export const Record = bcs.struct('Record', {
   magic: bcs.u16(),
-  version: bcs.u8(),
-  body: bcs.enum('RecordBody', {
-    Message: StoredMessage,
-    Chunk: AttachmentChunk,
-    Meta: QuiltMeta,
-    Directory: ShardDirectory,
-  }),
+  format: bcs.u8(),
+  type: bcs.string(),
+  version: bcs.u16(),
+  data: bcs.byteVector(),
 });
 
-export const KIND = { Text: 1, Edit: 2, Redact: 3, Reaction: 4, ThreadMeta: 5 } as const;
+// Record types this example knows, by name and version (spec 5.6, registry.md).
+export const RECORD_TYPES = {
+  message: { 1: StoredMessage },
+  chunk: { 1: AttachmentChunk },
+  meta: { 1: QuiltMeta },
+  dir: { 1: Directory },
+} as const;
+
+export function encodeRecord(type: keyof typeof RECORD_TYPES, value: any, version = 1) {
+  const schema = (RECORD_TYPES[type] as any)[version];
+  return Record.serialize({ magic: RECORD_MAGIC, format: RECORD_FORMAT, type, version, data: schema.serialize(value).toBytes() }).toBytes();
+}
+
+// Decodes a patch. Unknown framing, types or versions come back as `unknown`
+// instead of throwing, so the caller can skip them (spec 5.9).
+export function decodeRecord(bytes: Uint8Array): { type: string; version: number; value?: any; unknown?: true } {
+  const r = Record.parse(bytes);
+  if (r.magic !== RECORD_MAGIC || r.format !== RECORD_FORMAT) return { type: '?', version: 0, unknown: true };
+  const schema = (RECORD_TYPES as any)[r.type]?.[r.version];
+  if (!schema) return { type: r.type, version: r.version, unknown: true };
+  return { type: r.type, version: r.version, value: schema.parse(new Uint8Array(r.data)) };
+}
+
+export const KIND = { Text: 'text', Edit: 'edit', Redact: 'redact', Reaction: 'reaction', ThreadMeta: 'thread-meta' } as const;
 
 // ---------- bytes, hashes, names ----------
 
@@ -178,8 +225,12 @@ export const u16le = (n: number) => new Uint8Array([n & 0xff, (n >> 8) & 0xff]);
 export const patchName = (msgId: Uint8Array) => b64url(msgId);
 export const chunkName = (msgId: Uint8Array, i: number) => `${b64url(msgId)}.${i}`;
 export const chunkDigest = (recordBytes: Uint8Array) => h256(recordBytes);
-export const shardOf = (threadId: Uint8Array, shardCount: number) =>
-  (h256(threadId)[0] | (h256(threadId)[1] << 8)) % shardCount;
+export const bucketOf = (threadId: Uint8Array, bucketCount: number) =>
+  (h256(threadId)[0] | (h256(threadId)[1] << 8)) % bucketCount;
+export const dirPatchName = (bucket: number) => `~dir.${bucket}`;
+
+// Feed subjects, in NATS subject syntax (spec 7.2).
+export const feedSubject = (gateway: Uint8Array, threadId: Uint8Array, item: 'msg' | 'sealed') => `quilt-relay.v1.${hex(gateway)}.thread.${hex(threadId)}.${item}`;
 
 // ---------- Ed25519 keys and Sui-style signatures ----------
 
@@ -208,9 +259,9 @@ export function suiPersonalVerify(address: Uint8Array, msg: Uint8Array, sig: Uin
 }
 
 // The readable text a wallet signs for a delegation (spec 5.2).
-export const delegationText = (sender: Uint8Array, sessionPk: Uint8Array, expiresAtMs: bigint) =>
+export const delegationText = (d: { version: number; sender: Uint8Array; session_key_scheme: string; session_public_key: Uint8Array; expires_at_ms: bigint }) =>
   enc.encode(
-    `Quilt Relay session\nAddress: ${hex(sender)}\nSession key: ${Buffer.from(sessionPk).toString('base64')}\nExpires: ${new Date(Number(expiresAtMs)).toISOString()}`,
+    `Quilt Relay session\nVersion: ${d.version}\nAddress: ${hex(d.sender)}\nSession key: ${d.session_key_scheme}:${Buffer.from(d.session_public_key).toString('base64')}\nExpires: ${new Date(Number(d.expires_at_ms)).toISOString()}`,
   );
 
 // ---------- AES-256-GCM ----------
@@ -236,7 +287,7 @@ export function bloom(tags: Uint8Array[], salt: Uint8Array, k = 12) {
   const m = Math.ceil((16.7 * uniq.length) / 8) * 8;
   const bits = new Uint8Array(m / 8);
   for (const t of uniq) for (const pos of positions(t, salt, m, k)) bits[pos >> 3] |= 1 << (pos & 7);
-  return { kind: 1, k, salt, bits };
+  return { k, salt, bits };
 }
 function* positions(t: Uint8Array, salt: Uint8Array, m: number, k: number) {
   const h = Buffer.from(h256(salt, t));
