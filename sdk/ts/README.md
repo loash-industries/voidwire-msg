@@ -1,0 +1,184 @@
+# @quilt-relay/sdk
+
+The TypeScript client for Quilt Relay. It handles everything an app needs for encrypted messaging on Sui and Walrus:
+
+- **Sessions.** One wallet signature signs in for the whole session.
+- **Threads.** Create threads and manage their members and keys.
+- **Sending.** Compression, encryption, signing and attachments, with an outbox that resends anything a gateway hasn't taken.
+- **Reading.** Live messages, history, and reads straight from Walrus, each one verified and decrypted.
+
+It runs in browsers and in Node 22.18+. Section 8 of the [spec](../../spec/quilt-relay-spec.md) describes what a client must do; this SDK is the reference implementation.
+
+## Install
+
+The SDK isn't published to npm yet. Until it is, use it from a checkout:
+
+```sh
+git clone https://github.com/loash-industries/voidwire-msg.git
+cd your-app
+npm install ../voidwire-msg/sdk/ts @mysten/sui
+```
+
+The package ships TypeScript source (`src/*.ts`), so your app needs a build step that compiles dependencies: Vite, esbuild, webpack with a TS loader, Bun or `tsx` all work. Plain `node` won't strip types inside `node_modules`.
+
+Inside this repo, the dapp already uses it as an npm workspace.
+
+## Two ways to run
+
+Threads and their keys come from a **thread backend**. Pick one to match the gateway:
+
+| Backend | Gateway | Threads and keys | Use it for |
+|---|---|---|---|
+| `DevThreadRegistry` | Unanchored: the mock gateway, the Rust gateway's dev config, or `https://msg.voidwire.xyz` | Kept in memory or `localStorage`. Keys go only to members, but that's enforced by the app, not cryptography | Building and testing UIs without a chain |
+| `suiThreads(...)` | Anchored to the Move package, on localnet or testnet | Thread objects on Sui. Keys are encrypted with Seal and released only to members | The real protocol |
+
+Signing, encryption, compression, the gateway API and streaming are the same in both.
+
+## Quick start (dev backend)
+
+```ts
+import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
+import { DevThreadRegistry, keypairWallet, QuiltRelayClient } from '@quilt-relay/sdk';
+
+const registry = new DevThreadRegistry(); // or new DevThreadRegistry(localStorage)
+
+function clientFor(kp: Ed25519Keypair) {
+  return new QuiltRelayClient({
+    wallet: keypairWallet(kp),
+    gatewayUrl: 'https://msg.voidwire.xyz', // or http://localhost:8080
+    threads: registry.forUser(kp.toSuiAddress()),
+  });
+}
+
+const alice = clientFor(Ed25519Keypair.generate());
+const bob = clientFor(Ed25519Keypair.generate());
+await Promise.all([alice.connect(), bob.connect()]);
+
+const thread = await alice.threads.create({ members: [alice.address, bob.address], label: 'general' });
+
+const stop = await bob.messages.subscribe([thread.threadId], {
+  onMessage: (m) => console.log(m.sender, m.position, m.body),
+});
+
+await alice.messages.send(thread.threadId, { text: 'Hello **bob**', format: 'markdown' });
+```
+
+To run a gateway locally instead, start the mock with `npm run mock-gateway` from the repo root. It listens on `http://localhost:8080` and needs no Docker or database.
+
+## Testnet (Sui and Seal)
+
+On testnet, threads are objects of the shared Move package and keys go through Seal. Read the package and registry IDs from [deploy/testnet/deployment.json](../../deploy/testnet/deployment.json):
+
+```ts
+import { SuiGrpcClient } from '@mysten/sui/grpc';
+import { fromDeployment, keypairExecutor, keypairWallet, QuiltRelayClient, suiThreads } from '@quilt-relay/sdk';
+import deployment from './deployment.json';
+
+const sui = new SuiGrpcClient({ network: 'testnet', baseUrl: 'https://fullnode.testnet.sui.io:443' });
+const wallet = keypairWallet(kp);
+
+const client = new QuiltRelayClient({
+  wallet,
+  gatewayUrl: 'https://your-testnet-gateway.example',
+  aggregatorUrl: 'https://aggregator.walrus-testnet.walrus.space',
+  auth: { type: 'seal-session', packageId: deployment.original_package_id, suiClient: sui },
+  verify: { packageId: deployment.original_package_id, suiClient: sui },
+  threads: (c) =>
+    suiThreads({
+      client: sui,
+      ...fromDeployment(deployment),
+      executor: keypairExecutor(kp, sui), // signs thread transactions and pays their gas
+      session: () => c.session,
+      wallet,
+    }),
+});
+```
+
+Things to know:
+
+- **There's no public testnet gateway.** `https://msg.voidwire.xyz` is unanchored, so it can't serve Sui threads. Run your own with `docker compose --profile testnet up relay-testnet`, which listens on `:8082`; see [crates/server/README.md](../../crates/server/README.md).
+- **Thread changes cost gas.** Creating threads and changing members or keys are Sui transactions, paid by the `executor`. Sending messages is free. Fund testnet addresses from the [faucet](https://faucet.sui.io).
+- **One signature covers both.** With `seal-session` (the default on Sui), the wallet signs once, and that signature works for Seal and every gateway. Seal caps a session at 30 minutes, after which `connect()` asks again.
+- **Browser wallets work the same way.** For a browser wallet instead of a keypair, pass any object with `address` and `signPersonalMessage(bytes)` as `wallet`, and any `{ address, execute(tx) }` as `executor`.
+
+## API overview
+
+`QuiltRelayClient` groups its methods by area. Every message you receive is a `QuiltMessage`, already verified and decrypted. Its `body` is one of:
+
+- `text`;
+- `locked`: you aren't a member;
+- `unsupported`: a kind this SDK doesn't know.
+
+Its `checks` say whether the signature, membership and position held up.
+
+| Call | Does |
+|---|---|
+| `connect()` | Signs in: one wallet prompt makes a session key |
+| `useSession(s)`, `sessionValid` | Reuse a saved session, or check whether it has expired |
+| `threads.create({ members, admins?, label? })` | Creates a thread homed on `gatewayUrl` |
+| `threads.get(id)`, `threads.list()` | Read a thread. `list()` works only with the dev backend; on Sui your app tracks its threads |
+| `threads.addMembers`, `threads.removeMembers`, `threads.listMembers` | Manage members. Removing someone rotates the key in the same transaction |
+| `threads.canRead(id)` | Says whether this user can get the latest key, and why not |
+| `messages.send(id, { text, format?, replyTo?, attachments?, mentions? })` | Sends through the outbox and returns `{ msgId, state, position }` |
+| `messages.subscribe(ids, handlers, { after? })` | Live messages over WebSocket. Returns an unsubscribe function |
+| `messages.history(id, { before?, after?, limit? })` | A page of history, oldest first, with `next` and any `gaps` |
+| `messages.replies(id, msgId)` | One reply chain |
+| `messages.fromWalrus(id, items)` | Reads sealed messages from Walrus without trusting a gateway |
+| `messages.retryPending()` | Resends everything still in the outbox. Safe: resends reuse the `msg_id` |
+| `attachments.download(msg, i)` | Fetches, checks and decrypts one attachment |
+| `gateways.info(url)`, `gateways.remember(id, url)` | Gateway discovery, for threads homed elsewhere |
+| `close()` | Closes streams |
+
+Leaving, admin changes and other thread transactions are on `client.backend.admin`.
+
+### Errors
+
+Gateway refusals throw `GatewayError` with the spec's error `code`, such as `not_member`, `stale_key` or `rate_limited`; the codes are listed in [spec/registry.md](../../spec/registry.md). The client also throws its own errors:
+
+- `SessionExpiredError`: call `connect()` again.
+- `NoGatewayUrlError`: the thread's home gateway has no URL the client knows. Ask the user for one, then call `gateways.remember`.
+- `NoAccessError`: the user isn't a member.
+- `BundleTooLargeError`: the message and its attachments are over the gateway's limit.
+- `GatewayProofError`: the gateway at a URL couldn't prove that it owns it.
+
+### Lower-level building blocks
+
+The package also exports the protocol's pieces, for indexers, other gateways and tests. These are records, envelopes, BCS layouts, filter tags, positions, URL proofs and announcement decoding; see `src/index.ts`. `GatewayHttp` and `GatewayStream` are the raw gateway API clients.
+
+## Mock gateway
+
+`dev/mock-gateway.ts` is an in-memory gateway that behaves like the Rust gateway's unanchored dev mode. It checks signatures and serves the same HTTP and WebSocket API. Its sealing is simulated: nothing goes to Walrus or Sui.
+
+```sh
+npm run mock-gateway                          # from the repo root, on :8080
+npm run mock-gateway -- --port 9000 --seal-after 20s
+```
+
+In tests, `startMockGateway({ port: 0 })` starts one in-process.
+
+## Development
+
+From the repo root:
+
+```sh
+npm install
+npm run sdk:typecheck
+npm run sdk:test                                         # unit tests and e2e against the mock
+QUILT_GATEWAY_URL=http://localhost:8080 npm run sdk:test # e2e against a real unanchored gateway
+QUILT_LOCALNET=1 npm run sdk:test                        # the Sui backend against the localnet package
+```
+
+The localnet tests need the local stack running (`docker compose up -d`, see [move/README.md](../../move/README.md#local-stack)).
+
+| Path | Contents |
+|---|---|
+| `src/client.ts` | `QuiltRelayClient` |
+| `src/threads/` | Thread backends: `dev.ts` and `sui.ts` (Move calls, Seal), with shared types |
+| `src/gateway/` | Gateway HTTP and WebSocket clients, URL proofs |
+| `src/envelope.ts`, `src/record.ts`, `src/content.ts` | Message envelopes, stored records and content encoding |
+| `src/auth.ts` | Wallets, session delegations and request signing |
+| `src/outbox.ts` | Delivery and resend |
+| `src/attachments.ts`, `src/cipher.ts`, `src/zstd.ts` | Chunking, encryption and compression |
+| `src/filter.ts`, `src/announcements.ts` | Bloom filter tags and `QuiltSealed` events |
+| `dev/mock-gateway.ts` | The mock gateway |
+| `test/` | Vitest suites. `*.localnet.test.ts` run only with `QUILT_LOCALNET=1` |
