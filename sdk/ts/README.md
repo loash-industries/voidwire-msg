@@ -7,21 +7,19 @@ The TypeScript client for Voidwire Msg. It handles everything an app needs for e
 - **Sending.** Compression, encryption, signing and attachments, with an outbox that resends anything a gateway hasn't taken.
 - **Reading.** Live messages, history, and reads straight from Walrus, each one verified and decrypted.
 
-It runs in browsers and in Node 22.18+. Section 8 of the [spec](../../spec/voidwire-msg-spec.md) describes what a client must do; this SDK is the reference implementation.
+It runs in browsers and in Node 22.18+. Section 8 of the [spec](https://github.com/loash-industries/voidwire-msg/blob/main/spec/voidwire-msg-spec.md) describes what a client must do; this SDK is the reference implementation.
 
 ## Install
 
-The SDK isn't published to npm yet. Until it is, use it from a checkout:
-
 ```sh
-git clone https://github.com/loash-industries/voidwire-msg.git
-cd your-app
-npm install ../voidwire-msg/sdk/ts @mysten/sui
+npm install @voidwire/msg-sdk @mysten/sui
 ```
 
-The package ships TypeScript source (`src/*.ts`), so your app needs a build step that compiles dependencies: Vite, esbuild, webpack with a TS loader, Bun or `tsx` all work. Plain `node` won't strip types inside `node_modules`.
+It ships ES modules and type declarations, so it works with any bundler and in plain Node.
 
-Inside this repo, the dapp already uses it as an npm workspace.
+Every version is built and published from this repo's CI with npm provenance: the package page on npmjs.com links each version to the commit and workflow run that built it, and `npm audit signatures` checks it.
+
+Inside this repo, the dapp uses it as an npm workspace and resolves it to `src/` through the `source` export condition.
 
 ## Two ways to run
 
@@ -67,7 +65,7 @@ To run a gateway locally instead, start the mock with `npm run mock-gateway` fro
 
 ## Testnet (Sui and Seal)
 
-On testnet, threads are objects of the shared Move package and keys go through Seal. Read the package and registry IDs from [deploy/testnet/deployment.json](../../deploy/testnet/deployment.json):
+On testnet, threads are objects of the shared Move package and keys go through Seal. Read the package and registry IDs from [deploy/testnet/deployment.json](https://github.com/loash-industries/voidwire-msg/blob/main/deploy/testnet/deployment.json):
 
 ```ts
 import { SuiGrpcClient } from '@mysten/sui/grpc';
@@ -96,7 +94,7 @@ const client = new VoidwireMsgClient({
 
 Things to know:
 
-- **There's no public testnet gateway.** `https://msg.voidwire.xyz` is unanchored, so it can't serve Sui threads. Run your own with `docker compose --profile testnet up relay-testnet`, which listens on `:8082`; see [crates/server/README.md](../../crates/server/README.md).
+- **There's no public testnet gateway.** `https://msg.voidwire.xyz` is unanchored, so it can't serve Sui threads. Run your own with `docker compose --profile testnet up relay-testnet`, which listens on `:8082`; see [crates/server/README.md](https://github.com/loash-industries/voidwire-msg/blob/main/crates/server/README.md).
 - **Thread changes cost gas.** Creating threads and changing members or keys are Sui transactions, paid by the `executor`. Sending messages is free. Fund testnet addresses from the [faucet](https://faucet.sui.io).
 - **One signature covers both.** With `seal-session` (the default on Sui), the wallet signs once, and that signature works for Seal and every gateway. Seal caps a session at 30 minutes, after which `connect()` asks again.
 - **Browser wallets work the same way.** For a browser wallet instead of a keypair, pass any object with `address` and `signPersonalMessage(bytes)` as `wallet`, and any `{ address, execute(tx) }` as `executor`.
@@ -133,7 +131,7 @@ Leaving, admin changes and other thread transactions are on `client.backend.admi
 
 ### Errors
 
-Gateway refusals throw `GatewayError` with the spec's error `code`, such as `not_member`, `stale_key` or `rate_limited`; the codes are listed in [spec/registry.md](../../spec/registry.md). The client also throws its own errors:
+Gateway refusals throw `GatewayError` with the spec's error `code`, such as `not_member`, `stale_key` or `rate_limited`; the codes are listed in [spec/registry.md](https://github.com/loash-industries/voidwire-msg/blob/main/spec/registry.md). The client also throws its own errors:
 
 - `SessionExpiredError`: call `connect()` again.
 - `NoGatewayUrlError`: the thread's home gateway has no URL the client knows. Ask the user for one, then call `gateways.remember`.
@@ -168,7 +166,9 @@ VOIDWIRE_MSG_GATEWAY_URL=http://localhost:8080 npm run sdk:test # e2e against a 
 VOIDWIRE_MSG_LOCALNET=1 npm run sdk:test                        # the Sui backend against the localnet package
 ```
 
-The localnet tests need the local stack running (`docker compose up -d`, see [move/README.md](../../move/README.md#local-stack)).
+`npm run build -w @voidwire/msg-sdk` writes `dist/`, which is what's published.
+
+The localnet tests need the local stack running (`docker compose up -d`, see [move/README.md](https://github.com/loash-industries/voidwire-msg/blob/main/move/README.md#local-stack)).
 
 | Path | Contents |
 |---|---|
@@ -182,3 +182,15 @@ The localnet tests need the local stack running (`docker compose up -d`, see [mo
 | `src/filter.ts`, `src/announcements.ts` | Bloom filter tags and `QuiltSealed` events |
 | `dev/mock-gateway.ts` | The mock gateway |
 | `test/` | Vitest suites. `*.localnet.test.ts` run only with `VOIDWIRE_MSG_LOCALNET=1` |
+
+## Releases
+
+Merging to `main` releases a new version when a commit is scoped `sdk`. The version comes from the commit type:
+
+| Commit | Release |
+|---|---|
+| `fix(sdk): …`, `perf(sdk): …` | patch |
+| `feat(sdk): …` | minor |
+| `feat(sdk)!: …`, or `BREAKING CHANGE:` in the body | major |
+
+Other commits, including unscoped `feat:` and `fix:`, don't release the SDK. CI tags the commit `msg-sdk-vX.Y.Z`, creates a GitHub Release and stages the version on npm. A maintainer then approves it with 2FA (`npm stage approve <id>`; the run's summary page has the command), and only then can anyone install it.
