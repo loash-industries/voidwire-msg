@@ -9,6 +9,7 @@ pub mod bloom;
 pub mod encoding;
 pub mod hash;
 pub mod names;
+pub mod ou_stake;
 pub mod planner;
 pub mod record;
 pub mod types;

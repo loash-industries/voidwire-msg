@@ -57,6 +57,7 @@ pub mod known {
     pub const SCOPE_MEMBERS: &str = "members";
     pub const SCOPE_OU: &str = "ou";
     pub const SCOPE_MEMBERS_OU: &str = "members-ou";
+    pub const SCOPE_OU_STAKE: &str = crate::ou_stake::SCOPE;
 }
 
 #[cfg(test)]

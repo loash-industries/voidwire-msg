@@ -61,6 +61,32 @@ export {
   KeyVersionLayout,
 } from './threads/sui.ts';
 export type { SuiThreadsOptions, TxExecutor, Deployment, SealServerConfig } from './threads/sui.ts';
+export {
+  OU_STAKE_SCOPE,
+  EXT_VIA,
+  HOP_DELEGATE,
+  MAX_KEY_AGE_EPOCHS,
+  STALE_GRACE_MS,
+  OuStakeScopeLayout,
+  ScopedThreadKeyLayout,
+  HopLayout,
+  ouStakeScopeData,
+  parseOuStakeScope,
+  ouStakeThreshold,
+  deriveOuStakeThreadId,
+  totalStakeId,
+  delegateId,
+  canonType,
+  viaDelegate,
+  viaOf,
+  UnsupportedViaError,
+  powerAt,
+  historyCovers,
+  gteBps,
+  keyStaleness,
+  inStaleGrace,
+} from './threads/ou-stake.ts';
+export type { StakingIds, Checkpoint, KeyStamp, Stale, GraceClock } from './threads/ou-stake.ts';
 
 export type { FileInput } from './attachments.ts';
 export { prepareAttachments, decryptAttachment, AttachmentIntegrityError } from './attachments.ts';

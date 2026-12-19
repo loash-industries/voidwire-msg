@@ -10,6 +10,7 @@ pub mod http;
 pub mod keys;
 pub mod objects;
 pub mod ou;
+pub mod staking;
 pub mod threads;
 pub mod tx;
 pub mod verify;

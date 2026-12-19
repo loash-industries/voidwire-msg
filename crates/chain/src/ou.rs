@@ -12,6 +12,7 @@
 
 use crate::graphql::Sui;
 use crate::objects::{is_type, MemberPeriod, Table, Thread};
+use crate::staking::Staked;
 use crate::Error;
 use serde_json::Value;
 use voidwire_msg_protocol::bcs::Bcs;
@@ -31,6 +32,9 @@ pub struct Ou {
     /// `None` when the OU isn't board-governed. `is_governance_member` is
     /// always false for it.
     pub board: Option<Board>,
+    /// The OU's staking parameters, when it's stake-voting: what an
+    /// `ou-stake` thread reads (ADR 0001).
+    pub staked: Option<Staked>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +75,7 @@ impl Ou {
             object_version,
             encrypt_epoch,
             board,
+            staked: Staked::from_governance(g)?,
         })
     }
 }
@@ -230,8 +235,20 @@ mod tests {
         // Armature 0x32b1…: an enum, Board or Staked.
         let board = json!({ "encrypt_epoch": "0", "governance": { "@variant": "Board", "members": { "id": table, "size": "1" }, "member_count": "1", "roster_version": "0" }, "min_version": "1" });
         assert!(Ou::from_json(ID, 9, &board).unwrap().board.is_some());
-        let staked = json!({ "encrypt_epoch": "0", "governance": { "@variant": "Staked", "coin": "x", "min_quorum": "1" } });
-        assert_eq!(Ou::from_json(ID, 9, &staked).unwrap().board, None);
+        // A staked OU on testnet: no board, and the parameters an `ou-stake`
+        // thread reads.
+        let staked = json!({ "encrypt_epoch": "0", "governance": { "@variant": "Staked",
+            "coin": "3855b1c6ec09d6f6f358154946b29eb19e1da99ab731e3aeda0568c5dfd92063::armnt::ARMNT",
+            "scope": "0x43e291095138deb57ee09ab036bdf79f2092601124807600b93c45d7ec1473e5",
+            "min_quorum": "45000000000000", "min_vote_power": "100000000000", "min_propose_bps": 250, "executors": [] } });
+        let ou = Ou::from_json(ID, 9, &staked).unwrap();
+        assert_eq!(ou.board, None);
+        let s = ou.staked.expect("staked");
+        assert_eq!(
+            (s.min_vote_power, s.min_propose_bps),
+            (100_000_000_000, 250)
+        );
+        assert!(Ou::from_json(ID, 9, &board).unwrap().staked.is_none());
         assert!(Ou::from_json(ID, 9, &json!({ "governance": {} })).is_err());
     }
 
