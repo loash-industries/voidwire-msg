@@ -2,9 +2,9 @@
 //! `Thread` and `GatewayCap` (spec 6.1, 6.2), coins and Walrus `Blob`s.
 //! Field order must match the Move structs exactly.
 
-use quilt_protocol::bcs::{self, Bcs, Reader};
-use quilt_protocol::bcs_struct;
-use quilt_protocol::{Address, BlobId};
+use voidwire_msg_protocol::bcs::{self, Bcs, Reader};
+use voidwire_msg_protocol::bcs_struct;
+use voidwire_msg_protocol::{Address, BlobId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewayCap {
@@ -383,7 +383,7 @@ pub fn is_type(type_repr: &str, package: &Address, path: &str) -> bool {
     type_repr
         .strip_suffix(path)
         .and_then(|a| a.strip_suffix("::"))
-        .and_then(|a| quilt_protocol::encoding::parse_address(a).ok())
+        .and_then(|a| voidwire_msg_protocol::encoding::parse_address(a).ok())
         .is_some_and(|a| &a == package)
 }
 
@@ -393,7 +393,7 @@ mod tests {
 
     #[test]
     fn thread_type_needs_the_package() {
-        let pkg = quilt_protocol::encoding::parse_address(
+        let pkg = voidwire_msg_protocol::encoding::parse_address(
             "0xbdba43264c66da6a6d99d3f13ec681976baa991b4f3b08dd81808ee45af82602",
         )
         .unwrap();
@@ -410,7 +410,7 @@ mod tests {
             "0xbdba43264c66da6a6d99d3f13ec681976baa991b4f3b08dd81808ee45af82602::other::Thread",
             &pkg
         ));
-        let short = quilt_protocol::encoding::parse_address("0x6").unwrap();
+        let short = voidwire_msg_protocol::encoding::parse_address("0x6").unwrap();
         assert!(is_thread_type("0x6::thread::Thread", &short));
         assert!(!is_type(
             "0x6::evilthread::Thread",

@@ -1,6 +1,6 @@
 // Create a community (a new Thread), optionally with a first post and attachment.
 
-import type { FileInput } from '@quilt-relay/sdk';
+import type { FileInput } from '@voidwire/msg-sdk';
 import { useState } from 'react';
 import type { Mode } from '../config.ts';
 import { composePost } from '../posts.ts';

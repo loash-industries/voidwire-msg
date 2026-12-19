@@ -1,18 +1,18 @@
 {
-  "name": "quilt-relay",
+  "name": "voidwire-msg",
   "private": true,
-  "description": "Quilt Relay workspace: the TypeScript SDK and the demo dapp. The Rust gateway and Move package build with their own tools.",
+  "description": "Voidwire Msg workspace: the TypeScript SDK and the demo dapp. The Rust gateway and Move package build with their own tools.",
   "workspaces": [
     "sdk/ts",
     "examples/dapp"
   ],
   "scripts": {
-    "sdk:test": "npm run test -w @quilt-relay/sdk",
-    "sdk:typecheck": "npm run typecheck -w @quilt-relay/sdk",
-    "dapp": "npm run dev -w @quilt-relay/dapp",
-    "mock-gateway": "npm run mock-gateway -w @quilt-relay/sdk --",
-    "dapp:build": "npm run build -w @quilt-relay/dapp",
-    "dapp:build:test": "npm run build:test -w @quilt-relay/dapp",
-    "sdk:test:ci": "npm run test:ci -w @quilt-relay/sdk"
+    "sdk:test": "npm run test -w @voidwire/msg-sdk",
+    "sdk:typecheck": "npm run typecheck -w @voidwire/msg-sdk",
+    "dapp": "npm run dev -w @voidwire/msg-dapp",
+    "mock-gateway": "npm run mock-gateway -w @voidwire/msg-sdk --",
+    "dapp:build": "npm run build -w @voidwire/msg-dapp",
+    "dapp:build:test": "npm run build:test -w @voidwire/msg-dapp",
+    "sdk:test:ci": "npm run test:ci -w @voidwire/msg-sdk"
   }
 }

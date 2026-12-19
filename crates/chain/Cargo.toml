@@ -1,6 +1,6 @@
 [package]
-name = "quilt-chain"
-description = "Sui and Walrus adapters for the Quilt Relay gateway: Sui GraphQL, transaction building and signing, the Walrus publisher API."
+name = "voidwire-msg-chain"
+description = "Sui and Walrus adapters for the Voidwire Msg gateway: Sui GraphQL, transaction building and signing, the Walrus publisher API."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,7 @@ publish.workspace = true
 # Walrus SDK crates. TLS uses rustls with ring and bundled webpki roots: no
 # aws-lc build, no OS certificate store needed in the container.
 [dependencies]
-quilt-protocol = { workspace = true }
+voidwire-msg-protocol = { workspace = true }
 bytes = { workspace = true }
 http = { workspace = true }
 http-body-util = { workspace = true }

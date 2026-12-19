@@ -25,7 +25,7 @@ public_url = "http://localhost:8080"
 cors_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 [database]
-url = "postgres://quilt:quilt@localhost:5433/quilt_relay"
+url = "postgres://voidwire:voidwire@localhost:5433/voidwire_msg"
 
 [dev]
 unanchored = true

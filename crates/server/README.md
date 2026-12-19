@@ -1,6 +1,6 @@
-# quilt-relay: the reference gateway
+# voidwire-msg: the reference gateway
 
-A Quilt Relay gateway in one binary (spec section 7). It does four jobs:
+A Voidwire Msg gateway in one binary (spec section 7). It does four jobs:
 
 - accepts signed, encrypted messages from clients;
 - serves them live over WebSocket and from history;
@@ -22,10 +22,10 @@ Or with Cargo, against that Postgres:
 
 ```sh
 cp .env.example .env
-cargo run -p quilt-relay -- serve --config config/dev.toml
+cargo run -p voidwire-msg -- serve --config config/dev.toml
 ```
 
-This is **unanchored dev mode**: no Sui package, cap or keys needed. Point the SDK, the mock-backed dapp or the SDK's e2e tests (`QUILT_GATEWAY_URL=http://localhost:8080 npm run sdk:test`) at it.
+This is **unanchored dev mode**: no Sui package, cap or keys needed. Point the SDK, the mock-backed dapp or the SDK's e2e tests (`VOIDWIRE_MSG_GATEWAY_URL=http://localhost:8080 npm run sdk:test`) at it.
 
 ## Run modes
 
@@ -64,19 +64,19 @@ It needs that cap's sealer key in `deploy/testnet/sealer.key`, which is git-igno
 ### Your own testnet gateway
 
 ```sh
-cargo build --release -p quilt-relay
-alias quilt-relay=target/release/quilt-relay
+cargo build --release -p voidwire-msg
+alias voidwire-msg=target/release/voidwire-msg
 
-quilt-relay keygen                                # prints a suiprivkey1… key and its address
+voidwire-msg keygen                                # prints a suiprivkey1… key and its address
 # fund that address from https://faucet.sui.io
-export QUILT_RELAY_SEALER_KEY=suiprivkey1...
-export QUILT_RELAY_DEPLOYMENT=deploy/testnet/deployment.json
-export QUILT_RELAY_PUBLIC_URL=https://relay.example.com
+export VOIDWIRE_MSG_SEALER_KEY=suiprivkey1...
+export VOIDWIRE_MSG_DEPLOYMENT=deploy/testnet/deployment.json
+export VOIDWIRE_MSG_PUBLIC_URL=https://relay.example.com
 export DATABASE_URL=postgres://...
 
-quilt-relay mint-cap --config config/testnet.toml # once: prints your GatewayCap ID
-export QUILT_RELAY_GATEWAY_ID=0x...
-quilt-relay serve --config config/testnet.toml
+voidwire-msg mint-cap --config config/testnet.toml # once: prints your GatewayCap ID
+export VOIDWIRE_MSG_GATEWAY_ID=0x...
+voidwire-msg serve --config config/testnet.toml
 ```
 
 `mint-cap` spends gas and creates your gateway's identity on chain, so run it once. The sealer key must own the cap, and it does three jobs:
@@ -89,7 +89,7 @@ The public Walrus publisher pays for storage, so the sealer needs only SUI.
 
 ## HTTP API
 
-The [spec](../../spec/quilt-relay-spec.md), section 7.2, defines every route and error code. Clients normally use it through the SDK.
+The [spec](../../spec/voidwire-msg-spec.md), section 7.2, defines every route and error code. Clients normally use it through the SDK.
 
 | Route | Does |
 |---|---|
@@ -110,7 +110,7 @@ The [spec](../../spec/quilt-relay-spec.md), section 7.2, defines every route and
 | `/health` | `{"status":"OK"}` while the process runs (liveness) |
 | `/readiness` | `{"status":"ready"}` when Postgres answers, otherwise 503 |
 | `/healthz`, `/readyz` | Older names for the two above |
-| `/metrics` | Prometheus text: the `quilt_relay_*` metrics (spec 7.8) and `quilt_relay_build_info` |
+| `/metrics` | Prometheus text: the `voidwire_msg_*` metrics (spec 7.8) and `voidwire_msg_build_info` |
 
 Every response carries `x-request-id`: the caller's, or a new UUID. Request logs name the method, path and request ID. They never include headers or query strings, which can carry `Quilt-Auth`.
 
@@ -123,9 +123,9 @@ Every response carries `x-request-id`: the caller's, or a new UUID. Request logs
 | `keygen` | Prints a new Ed25519 sealer key and its address |
 | `mint-cap` | Mints a `GatewayCap` owned by the sealer key |
 | `info` | Shows the network, the sealer's balance and the cap's chain head |
-| `healthcheck` | Exits 0 if `/health` answers on `127.0.0.1:$PORT`, or on `$QUILT_RELAY_HEALTH_ADDR`. The container's `HEALTHCHECK` uses it |
+| `healthcheck` | Exits 0 if `/health` answers on `127.0.0.1:$PORT`, or on `$VOIDWIRE_MSG_HEALTH_ADDR`. The container's `HEALTHCHECK` uses it |
 
-`--config <path>` picks the config file. Without it, the gateway uses `$QUILT_RELAY_CONFIG`, then `config/dev.toml`.
+`--config <path>` picks the config file. Without it, the gateway uses `$VOIDWIRE_MSG_CONFIG`, then `config/dev.toml`.
 
 ## Environment
 
@@ -133,15 +133,15 @@ The gateway reads a `.env` file in the working directory at startup; [.env.examp
 
 | Variable | Overrides |
 |---|---|
-| `QUILT_RELAY_DEPLOYMENT` | Path to a `deploy/<network>/deployment.json`. It fills in the package IDs, Walrus package, cap and GraphQL URL. `walrus_mock: true` selects localnet mode |
-| `QUILT_RELAY_GATEWAY_ID` | `gateway.gateway_id` |
-| `QUILT_RELAY_SEALER_KEY` | `sui.sealer_key_file`. Takes a `suiprivkey1…` key |
-| `QUILT_RELAY_GRAPHQL_URL` | `sui.graphql_url` |
-| `QUILT_RELAY_PUBLIC_URL` | `http.public_url`: the URL the proof signs, and where `/v1/info` says the feed is |
-| `QUILT_RELAY_CORS_ORIGINS` | `http.cors_origins`, comma-separated |
+| `VOIDWIRE_MSG_DEPLOYMENT` | Path to a `deploy/<network>/deployment.json`. It fills in the package IDs, Walrus package, cap and GraphQL URL. `walrus_mock: true` selects localnet mode |
+| `VOIDWIRE_MSG_GATEWAY_ID` | `gateway.gateway_id` |
+| `VOIDWIRE_MSG_SEALER_KEY` | `sui.sealer_key_file`. Takes a `suiprivkey1…` key |
+| `VOIDWIRE_MSG_GRAPHQL_URL` | `sui.graphql_url` |
+| `VOIDWIRE_MSG_PUBLIC_URL` | `http.public_url`: the URL the proof signs, and where `/v1/info` says the feed is |
+| `VOIDWIRE_MSG_CORS_ORIGINS` | `http.cors_origins`, comma-separated |
 | `HOST`, `PORT` | The host and port of `http.listen` |
 | `DATABASE_URL` | `database.url` |
-| `RUST_LOG` | Log filter, for example `info,quilt_relay=debug` |
+| `RUST_LOG` | Log filter, for example `info,voidwire_msg=debug` |
 | `LOG_LEVEL` | The log level when `RUST_LOG` is unset |
 | `LOG_PRETTY_PRINT` | `true` prints text logs instead of JSON lines |
 

@@ -1,13 +1,13 @@
 [package]
-name = "quilt-relay"
-description = "Quilt Relay reference gateway."
+name = "voidwire-msg"
+description = "Voidwire Msg reference gateway."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "quilt-relay"
+name = "voidwire-msg"
 path = "src/main.rs"
 
 # The template-rust-stack-api stack (loash-industries): axum with tower-http
@@ -17,8 +17,8 @@ path = "src/main.rs"
 # basic-toml. Prometheus text, multipart, CORS (spec 7.7) and rate limits are
 # written here too.
 [dependencies]
-quilt-protocol = { workspace = true }
-quilt-chain = { workspace = true }
+voidwire-msg-protocol = { workspace = true }
+voidwire-msg-chain = { workspace = true }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query", "ws", "original-uri"] }
 basic-toml = "0.1"
 bytes = { workspace = true }

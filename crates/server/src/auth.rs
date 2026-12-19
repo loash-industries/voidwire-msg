@@ -5,19 +5,19 @@
 //! and a session sends many messages under one delegation.
 
 use crate::error::ApiError;
-use quilt_chain::graphql::Sui;
-use quilt_chain::verify;
-use quilt_protocol::auth::{delegation_text, seal_session_expiry_ms, seal_session_message};
-use quilt_protocol::bcs::Bcs;
-use quilt_protocol::encoding::{from_b64url, hex0x};
-use quilt_protocol::hash::{blake2b256, request_signing_digest};
-use quilt_protocol::names::known;
-use quilt_protocol::{
+use std::collections::HashMap;
+use std::sync::Mutex;
+use voidwire_msg_chain::graphql::Sui;
+use voidwire_msg_chain::verify;
+use voidwire_msg_protocol::auth::{delegation_text, seal_session_expiry_ms, seal_session_message};
+use voidwire_msg_protocol::bcs::Bcs;
+use voidwire_msg_protocol::encoding::{from_b64url, hex0x};
+use voidwire_msg_protocol::hash::{blake2b256, request_signing_digest};
+use voidwire_msg_protocol::names::known;
+use voidwire_msg_protocol::{
     Address, Delegation, Digest, EnvelopeBytes, RequestAuth, SealDelegation, SessionAuth,
     WalletAuth, REQUEST_AUTH_VERSION,
 };
-use std::collections::HashMap;
-use std::sync::Mutex;
 
 /// A `session` delegation lasts at most 7 days (spec 5.2).
 const MAX_SESSION_MS: u64 = 7 * 86_400_000;
@@ -41,9 +41,9 @@ pub struct Verifier {
     cache: Mutex<HashMap<Digest, Verified>>,
 }
 
-fn wallet_error(e: quilt_chain::Error) -> ApiError {
+fn wallet_error(e: voidwire_msg_chain::Error) -> ApiError {
     match e {
-        quilt_chain::Error::Unsupported(m) => ApiError::unsupported(m),
+        voidwire_msg_chain::Error::Unsupported(m) => ApiError::unsupported(m),
         e => ApiError::upstream(e),
     }
 }

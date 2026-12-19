@@ -1,6 +1,6 @@
-# Quilt Relay registry
+# Voidwire Msg registry
 
-This lists every name the protocol defines, and the identifiers that are frozen. Section numbers point at [the spec](quilt-relay-spec.md), Draft v0.5.
+This lists every name the protocol defines, and the identifiers that are frozen. Section numbers point at [the spec](voidwire-msg-spec.md), Draft v0.5.
 
 ## What names are for
 
@@ -63,7 +63,7 @@ A new principal type gets its own tag class, `tag/<type>`, with its ID layout li
 | Name | Struct | Signs | Status |
 |---|---|---|---|
 | `seal-session` | `SessionAuth { delegation: SealDelegation, signature }` | The envelope digest, with the Seal session key. The wallet signed Seal's session key message. SDK default | v1 |
-| `session` | `SessionAuth { delegation: Delegation, signature }` | The envelope digest, with the session key. The wallet signed the Quilt Relay delegation text | v1 |
+| `session` | `SessionAuth { delegation: Delegation, signature }` | The envelope digest, with the session key. The wallet signed the Voidwire Msg delegation text | v1 |
 | `wallet` | `WalletAuth { signature }` | The envelope digest as a Sui personal message | v1 |
 
 `RequestAuth.auth_type` takes `seal-session` or `session` (7.2).
@@ -177,13 +177,13 @@ Thread events in `thread` frames: `members_changed`, `key_rotated`, `gateway_cha
 
 ## Feed (7.2)
 
-Subjects, under the frozen prefix `quilt-relay.v1.`:
+Subjects, under the frozen prefix `voidwire-msg.v1.`:
 
 | Subject | Item | Status |
 |---|---|---|
-| `quilt-relay.v1.<gateway>.thread.<thread_id>.msg` | An accepted message record, position provisional until sealed | v1 |
-| `quilt-relay.v1.<gateway>.thread.<thread_id>.sealed` | QuiltPatchIds of the thread's messages in a sealed quilt | v1 |
-| `quilt-relay.v1.<gateway>.quilt` | A quilt summary | v1 |
+| `voidwire-msg.v1.<gateway>.thread.<thread_id>.msg` | An accepted message record, position provisional until sealed | v1 |
+| `voidwire-msg.v1.<gateway>.thread.<thread_id>.sealed` | QuiltPatchIds of the thread's messages in a sealed quilt | v1 |
+| `voidwire-msg.v1.<gateway>.quilt` | A quilt summary | v1 |
 
 `/v1/feed` ops: `subscribe` and `unsubscribe` from the client, `item` and `error` from the gateway. Feed error codes add `cursor_expired`.
 
@@ -217,15 +217,17 @@ Readers match object and event types by full type, package ID included (spec 6).
 
 | Network | Types | Package ID |
 |---|---|---|
-| testnet | Every Quilt Relay type, `members-ou` types included | `0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91` |
+| testnet | Every Voidwire Msg type, `members-ou` types included | `0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91` |
 | testnet | Armature's `OU`, the package the live OUs belong to | `0x32b1f98d0083a082e6b75a62471960c07f54efc6f37bf620278d06b2fd8e9a32` |
 | testnet | Walrus's `Blob` | `0xd84704c17fc870b8764832c535aa6b11f21a95cd6f5bb38a9b07d2cf42220c66`, Walrus's original ID. Calls go to its current version, `0x7d3b2086…` at version 4 today, which changes when Walrus upgrades |
 
 ## Deployments
 
-| Network | Package (original ID) | `ThreadRegistry` | Links Armature | Seal |
-|---|---|---|---|---|
-| testnet | `0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91` | `0x648ef26309cd180fafcf239ca1aa32689bb86f382f39d15c9f702af0e690abb3` | `0x32b1f98d0083a082e6b75a62471960c07f54efc6f37bf620278d06b2fd8e9a32` | Mysten testnet 1 and 2, threshold 2 |
+| Network | MVR name | Package (original ID) | `ThreadRegistry` | Links Armature | Seal |
+|---|---|---|---|---|---|
+| testnet | `@voidwire/msg-c8-live-v0` (not registered yet) | `0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91` | `0x648ef26309cd180fafcf239ca1aa32689bb86f382f39d15c9f702af0e690abb3` | `0x32b1f98d0083a082e6b75a62471960c07f54efc6f37bf620278d06b2fd8e9a32` | Mysten testnet 1 and 2, threshold 2 |
+
+The package was published as `quilt_relay`. The Move package name isn't stored on chain, so the rename to `voidwire_msg` doesn't affect upgrades. Mainnet will be `@voidwire/msg-v0` (see [move/README.md](../move/README.md)).
 
 Earlier testnet publishes, `0x724394b9…` (spec v0.4) and `0xbdba4326…` (v0.5, before `members-ou`), are retired. Their threads stay with them, and their keys don't open under the current package.
 
@@ -241,17 +243,17 @@ Fixed when M0 ends, never changed afterwards (spec Appendix B).
 |---|---|
 | Record magic | `0x534d` ("SM") |
 | Record framing format | `1` |
-| Domain separator prefix | `quilt-relay/v1/` |
+| Domain separator prefix | `voidwire-msg/v1/` |
 | Domain separators | `envelope`, `request`, `chunk`, `gateway-url`, `tag/thread`, `tag/address`, `tag/ou` |
-| Delegation text first line | `Quilt Relay session` |
+| Delegation text first line | `Voidwire Msg session` |
 | Pack patch names | `p` followed by a decimal pack index |
 | Chunk patch names | `m` followed by base64url(`msg_id`), `.` and a decimal index |
 | Special patch names | `quilt.meta`, and `quilt.dir.` followed by a decimal bucket |
-| WebSocket subprotocol | `quilt-relay.v1` |
-| Feed subject prefix | `quilt-relay.v1.` |
+| WebSocket subprotocol | `voidwire-msg.v1` |
+| Feed subject prefix | `voidwire-msg.v1.` |
 | HTTP headers | `Quilt-Auth`, `Quilt-Units` |
 | API path prefix | `/v1/` |
-| `/v1/info` protocol field | `quilt-relay` |
+| `/v1/info` protocol field | `voidwire-msg` |
 | Move modules | `gateway`, `thread`, `version` |
 
 ## Well-known third-party names

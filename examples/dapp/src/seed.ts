@@ -3,7 +3,7 @@
 //   q/council: only a third "seeder" burner is a member. A and B see its posts
 //              and comment tree in place (author, time, size) but can't decrypt them.
 
-import type { FileInput, QuiltRelayClient } from '@quilt-relay/sdk';
+import type { FileInput, VoidwireMsgClient } from '@voidwire/msg-sdk';
 import { balanceOf, loadBurner, sendSui } from './accounts.ts';
 import { MIN_BALANCE_MIST, type Mode, testnetDeployment } from './config.ts';
 import { composePost } from './posts.ts';
@@ -61,7 +61,7 @@ async function routeMap(): Promise<FileInput | null> {
   return { name: 'route-map.png', mime: 'image/png', bytes: new Uint8Array(await blob.arrayBuffer()) };
 }
 
-async function post(cl: QuiltRelayClient, threadId: string, title: string, body: string, attachments?: FileInput[]) {
+async function post(cl: VoidwireMsgClient, threadId: string, title: string, body: string, attachments?: FileInput[]) {
   return cl.messages.send(threadId, { text: composePost(title, body), attachments });
 }
 
@@ -78,7 +78,7 @@ export async function seedDemoChannels(mode: Mode, gatewayUrl: string, log: (s: 
     }
   }
 
-  const [ca, cb, cs]: QuiltRelayClient[] = [a, b, seeder].map((kp) => makeClient(kp, mode, gatewayUrl));
+  const [ca, cb, cs]: VoidwireMsgClient[] = [a, b, seeder].map((kp) => makeClient(kp, mode, gatewayUrl));
   try {
     log('Signing in the three demo accounts…');
     await Promise.all([ca.connect(), cb.connect(), cs.connect()]);

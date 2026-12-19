@@ -1,5 +1,5 @@
 import { verifyPersonalMessageSignature } from '@mysten/sui/verify';
-import { type FileInput, normalizeId, type QuiltMessage, type SealedFrame, type SendInput, type SessionAuthority, type StreamState, type WalrusItem, walrusItems } from '@quilt-relay/sdk';
+import { type FileInput, normalizeId, type QuiltMessage, type SealedFrame, type SendInput, type SessionAuthority, type StreamState, type WalrusItem, walrusItems } from '@voidwire/msg-sdk';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { balanceOf, type BurnerName, loadBurner, replaceBurner, requestFaucet } from './accounts.ts';
 import type { Mode } from './config.ts';

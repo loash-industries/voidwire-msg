@@ -1,4 +1,4 @@
-//! Sui and Walrus adapters for the Quilt Relay gateway (spec 7.9 `chain/`).
+//! Sui and Walrus adapters for the Voidwire Msg gateway (spec 7.9 `chain/`).
 //!
 //! Everything goes over HTTPS: Sui's GraphQL API for reads, transaction
 //! execution and signature checks, and the Walrus publisher for storing

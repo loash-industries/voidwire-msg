@@ -5,13 +5,13 @@
 use std::sync::RwLock;
 use std::time::Duration;
 
-use quilt_chain::graphql::Owner;
-use quilt_chain::keys::{Ed25519Signer, Signer};
-use quilt_protocol::bcs::Bcs;
-use quilt_protocol::encoding::{b64url, hex0x};
-use quilt_protocol::hash::url_proof_digest;
-use quilt_protocol::types::{Address, UrlProof};
 use serde_json::{json, Value};
+use voidwire_msg_chain::graphql::Owner;
+use voidwire_msg_chain::keys::{Ed25519Signer, Signer};
+use voidwire_msg_protocol::bcs::Bcs;
+use voidwire_msg_protocol::encoding::{b64url, hex0x};
+use voidwire_msg_protocol::hash::url_proof_digest;
+use voidwire_msg_protocol::types::{Address, UrlProof};
 
 use crate::app::{now_ms, AppState};
 
@@ -122,7 +122,7 @@ pub async fn run(app: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quilt_protocol::encoding::from_b64url;
+    use voidwire_msg_protocol::encoding::from_b64url;
 
     #[test]
     fn normalizes() {
@@ -152,7 +152,7 @@ mod tests {
         let sig = from_b64url(v["signature"].as_str().unwrap()).unwrap();
         let digest = url_proof_digest(&proof.to_bcs());
         assert!(
-            quilt_chain::verify::personal_message(None, &key.address(), &digest, &sig)
+            voidwire_msg_chain::verify::personal_message(None, &key.address(), &digest, &sig)
                 .await
                 .unwrap()
         );

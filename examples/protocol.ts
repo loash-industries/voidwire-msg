@@ -1,5 +1,5 @@
-// BCS types, digests, crypto and quilt-planning helpers for the Quilt Relay
-// protocol, following spec/quilt-relay-spec.md section 5 (Draft v0.5). Example code, not
+// BCS types, digests, crypto and quilt-planning helpers for the Voidwire Msg
+// protocol, following spec/voidwire-msg-spec.md section 5 (Draft v0.5). Example code, not
 // the production SDK.
 
 import { bcs } from '@mysten/bcs';
@@ -228,7 +228,7 @@ export const cat = (...parts: Uint8Array[]) => {
   return out;
 };
 export const h256 = (...parts: Uint8Array[]) => blake2b(cat(...parts), { dkLen: 32 });
-export const domain = (s: string) => enc.encode(`quilt-relay/v1/${s}`);
+export const domain = (s: string) => enc.encode(`voidwire-msg/v1/${s}`);
 export const hex = (b: Uint8Array) => '0x' + Buffer.from(b).toString('hex');
 export const fromHex = (s: string) => new Uint8Array(Buffer.from(s.replace(/^0x/, ''), 'hex'));
 export const b64url = (b: Uint8Array) => Buffer.from(b).toString('base64url');
@@ -245,7 +245,7 @@ export const bucketOf = (threadId: Uint8Array, bucketCount: number) =>
 export const dirPatchName = (bucket: number) => `quilt.dir.${bucket}`;
 
 // Feed subjects, in NATS subject syntax (spec 7.2).
-export const feedSubject = (gateway: Uint8Array, threadId: Uint8Array, item: 'msg' | 'sealed') => `quilt-relay.v1.${hex(gateway)}.thread.${hex(threadId)}.${item}`;
+export const feedSubject = (gateway: Uint8Array, threadId: Uint8Array, item: 'msg' | 'sealed') => `voidwire-msg.v1.${hex(gateway)}.thread.${hex(threadId)}.${item}`;
 
 // ---------- Ed25519 keys and Sui-style signatures ----------
 
@@ -276,7 +276,7 @@ export function suiPersonalVerify(address: Uint8Array, msg: Uint8Array, sig: Uin
 // The readable text a wallet signs for a delegation (spec 5.2).
 export const delegationText = (d: { version: number; sender: Uint8Array; package_id: Uint8Array; session_key_scheme: string; session_public_key: Uint8Array; expires_at_ms: bigint }) =>
   enc.encode(
-    `Quilt Relay session\nVersion: ${d.version}\nAddress: ${hex(d.sender)}\nPackage: ${hex(d.package_id)}\nSession key: ${d.session_key_scheme}:${Buffer.from(d.session_public_key).toString('base64')}\nExpires: ${new Date(Number(d.expires_at_ms)).toISOString()}`,
+    `Voidwire Msg session\nVersion: ${d.version}\nAddress: ${hex(d.sender)}\nPackage: ${hex(d.package_id)}\nSession key: ${d.session_key_scheme}:${Buffer.from(d.session_public_key).toString('base64')}\nExpires: ${new Date(Number(d.expires_at_ms)).toISOString()}`,
   );
 
 // ---------- AES-256-GCM ----------

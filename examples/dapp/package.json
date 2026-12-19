@@ -1,9 +1,9 @@
 {
-  "name": "@quilt-relay/dapp",
+  "name": "@voidwire/msg-dapp",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Quilt Relay demo dapp: two burner accounts, channels, threads, attachments and live delivery",
+  "description": "Voidwire Msg demo dapp: two burner accounts, channels, threads, attachments and live delivery",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
@@ -14,7 +14,7 @@
   "dependencies": {
     "@bokuweb/zstd-wasm": "^0.0.28",
     "@mysten/sui": "^3.2.0",
-    "@quilt-relay/sdk": "*",
+    "@voidwire/msg-sdk": "*",
     "react": "^19.3.1",
     "react-dom": "^19.3.0"
   },

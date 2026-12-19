@@ -14,7 +14,7 @@
 # own, run `docker compose up --force-recreate move-publish` to publish again.
 
 x-sui-image: &sui-image
-  image: quilt-relay/sui:${SUI_VERSION:-testnet-v1.86.1}
+  image: voidwire-msg/sui:${SUI_VERSION:-testnet-v1.86.1}
   build:
     context: .
     dockerfile: Dockerfile
@@ -55,7 +55,7 @@ services:
       retries: 60
       start_period: 10s
 
-  # Publishes the mocks and quilt_relay, mints a GatewayCap for a new sealer
+  # Publishes the mocks and voidwire_msg, mints a GatewayCap for a new sealer
   # key, and writes deploy/localnet/deployment.json. Exits when done.
   move-publish:
     <<: *sui-image

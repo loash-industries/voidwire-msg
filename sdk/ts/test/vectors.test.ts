@@ -164,7 +164,7 @@ describe('example quilt 42', () => {
 
   it('marks a message whose stored gateway is not the thread\'s for that term', async () => {
     const thread = { ...threadInfo('dm'), gateways: [threadInfo('dm').gateways[0], { gateway: normalizeId('0x' + '11'.repeat(32)), startedAtMs: 0 }] };
-    const m = await readMessageRecord(recordOf('W8qwg4q-t-WYrHqtVni2Vg'), { status: 'sealed', announcedAtMs }, ctx(thread));
+    const m = await readMessageRecord(recordOf('C3r05rsVZ93DmsaR6AJPjw'), { status: 'sealed', announcedAtMs }, ctx(thread));
     expect(m!.checks.position).toBe('mismatch');
   });
 
@@ -177,7 +177,7 @@ describe('example quilt 42', () => {
     expect(got.map((m) => m.position)).toEqual(['0.17', '0.18', '0.19', '0.20']);
     const odd = got[1];
     expect(odd.body).toEqual({ type: 'unsupported', reason: 'record message v2. Update the app.' });
-    expect(odd.msgId).toBe('HZ49Ex5AhS4SCSI1_--nOg');
+    expect(odd.msgId).toBe('7NX7oBS_oJzXLTISjzYjvQ');
     expect(got.filter((m) => m !== odd).every((m) => m.body.type === 'text' || m.body.type === 'unsupported')).toBe(true);
     expect(got[0].body.type).toBe('text');
   });
@@ -193,7 +193,7 @@ describe('example quilt 42', () => {
   it('shows a slot past the end of its pack as invalid, in its place', async () => {
     const e = entryOf('dm');
     const got = await readThread('dm', true, {}, { ...e, slots: [e.slots[0], { pack: 0, index: 99 }] });
-    expect(got[1]).toMatchObject({ position: '1.2', msgId: 'suF5h_-BXd_lRB_B-P5m3w', body: { type: 'invalid' }, checks: { position: 'mismatch' } });
+    expect(got[1]).toMatchObject({ position: '1.2', msgId: 'QYfXLUWDdzCF_3fNM8IyUA', body: { type: 'invalid' }, checks: { position: 'mismatch' } });
     expect(got[0].body.type).toBe('text');
   });
 
@@ -206,7 +206,7 @@ describe('example quilt 42', () => {
     // dm's messages are in term 1. A term 2 that started long before they arrived closed term 1.
     const t = threadInfo('dm');
     const thread = { ...t, gateways: [...t.gateways, { gateway: normalizeId('0x' + '33'.repeat(32)), startedAtMs: Number(t.gateways[1].startedAtMs) + 1000 }] };
-    const m = await readMessageRecord(recordOf('W8qwg4q-t-WYrHqtVni2Vg'), { status: 'sealed', announcedAtMs }, ctx(thread));
+    const m = await readMessageRecord(recordOf('C3r05rsVZ93DmsaR6AJPjw'), { status: 'sealed', announcedAtMs }, ctx(thread));
     expect(m!.checks.position).toBe('mismatch');
     expect(m!.body.type === 'invalid' && m!.body.reason).toMatch(/term 1 closed/);
   });

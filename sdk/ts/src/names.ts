@@ -30,14 +30,14 @@ export const SEAL_DELEGATION_VERSION = 1;
 export const REQUEST_AUTH_VERSION = 1;
 export const TEXT_VERSION = 1;
 
-export const WS_SUBPROTOCOL = 'quilt-relay.v1';
-export const FEED_SUBJECT_PREFIX = 'quilt-relay.v1.';
+export const WS_SUBPROTOCOL = 'voidwire-msg.v1';
+export const FEED_SUBJECT_PREFIX = 'voidwire-msg.v1.';
 export const HEADER_AUTH = 'Quilt-Auth';
 export const HEADER_UNITS = 'Quilt-Units';
 export const API_PREFIX = '/v1/';
-export const INFO_PROTOCOL = 'quilt-relay';
+export const INFO_PROTOCOL = 'voidwire-msg';
 
-export const DELEGATION_TEXT_FIRST_LINE = 'Quilt Relay session';
+export const DELEGATION_TEXT_FIRST_LINE = 'Voidwire Msg session';
 
 /** Limits from spec Appendix A and 5.2. A gateway's /v1/info can lower or raise the gateway ones. */
 export const Limits = {

@@ -11,7 +11,7 @@
 // Spec v1 has no title field. A post keeps its title as a leading Markdown
 // heading, "# Title", which any other client renders as a heading anyway.
 
-import { comparePositions, parsePosition, type QuiltMessage } from '@quilt-relay/sdk';
+import { comparePositions, parsePosition, type QuiltMessage } from '@voidwire/msg-sdk';
 
 export const composePost = (title: string, body: string) => {
   const t = `# ${title.trim().replace(/\s*\n\s*/g, ' ')}`;

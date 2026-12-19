@@ -20,7 +20,7 @@ import {
 } from '../src/auth.ts';
 import * as B from '../src/bcs.ts';
 import { concat, fromB64, randomBytes, toB64 } from '../src/bytes.ts';
-import { QuiltRelayClient } from '../src/client.ts';
+import { VoidwireMsgClient } from '../src/client.ts';
 import { encodeTextContent } from '../src/content.ts';
 import { parseEnvelope, sealEnvelope } from '../src/envelope.ts';
 import { GatewayError, GatewayHttp } from '../src/gateway/http.ts';
@@ -66,7 +66,7 @@ describe('wallet signature schemes', () => {
 
   it('refuses to log in to send with a zkLogin wallet', async () => {
     const kp = Ed25519Keypair.generate();
-    const client = new QuiltRelayClient({
+    const client = new VoidwireMsgClient({
       wallet: zkLoginWallet(kp.toSuiAddress()),
       gatewayUrl: 'http://127.0.0.1:9',
       threads: new DevThreadRegistry().forUser(kp.toSuiAddress()),

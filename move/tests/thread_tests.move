@@ -1,10 +1,10 @@
 // Uses clock::set_for_testing, deprecated in favour of the builder-based
 // test_scenario clock, which these tests don't need.
 #[test_only, allow(deprecated_usage)]
-module quilt_relay::thread_tests;
+module voidwire_msg::thread_tests;
 
 use armature::ou::{Self, OU};
-use quilt_relay::thread::{
+use voidwire_msg::thread::{
     Self,
     Thread,
     ThreadRegistry,
@@ -170,7 +170,7 @@ fun create_at_derived_id_with_key_zero() {
     assert_eq!(t.term(), 0);
     assert_eq!(t.home_gateway(), gw1());
     assert_eq!(t.created_at_ms(), NOW_MS);
-    assert_eq!(t.version(), quilt_relay::version::current());
+    assert_eq!(t.version(), voidwire_msg::version::current());
     finish(t, clock, scenario);
 }
 
@@ -226,21 +226,21 @@ fun same_nonce_different_creators() {
     scenario.end();
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAdmin)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAdmin)]
 fun create_rejects_no_admin() {
     let (mut scenario, clock) = setup();
     create_members(&mut scenario, &clock, vector[], vector[ALICE, BOB]);
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EAdminNotMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EAdminNotMember)]
 fun create_rejects_admin_not_member() {
     let (mut scenario, clock) = setup();
     create_members(&mut scenario, &clock, vector[ALICE, CAROL], vector[ALICE, BOB]);
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun create_checks_key_version() {
     let (mut scenario, clock) = setup();
     let key = ct(next_id(&mut scenario), 1);
@@ -248,7 +248,7 @@ fun create_checks_key_version() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun create_checks_key_thread() {
     let (mut scenario, clock) = setup();
     // Encrypted for the ID another nonce gives.
@@ -257,14 +257,14 @@ fun create_checks_key_thread() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun create_requires_key() {
     let (mut scenario, clock) = setup();
     create_with_key(&mut scenario, &clock, vector[ALICE], vector[ALICE], vector[]);
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::version::EWrongVersion)]
+#[test, expected_failure(abort_code = voidwire_msg::version::EWrongVersion)]
 fun create_rejects_old_registry() {
     let (mut scenario, clock) = setup();
     let mut registry = scenario.take_shared<ThreadRegistry>();
@@ -308,7 +308,7 @@ fun rotations_add_versions() {
     finish(t, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongKeyVersion)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongKeyVersion)]
 fun rotate_rejects_skipped_version() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -318,7 +318,7 @@ fun rotate_rejects_skipped_version() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongKeyVersion)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongKeyVersion)]
 fun rotate_rejects_raced_version() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -330,7 +330,7 @@ fun rotate_rejects_raced_version() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun rotate_rejects_key_for_other_version() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -340,7 +340,7 @@ fun rotate_rejects_key_for_other_version() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun rotate_rejects_key_for_other_thread() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -350,7 +350,7 @@ fun rotate_rejects_key_for_other_thread() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun rotate_rejects_key_for_other_package() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -365,7 +365,7 @@ fun rotate_rejects_key_for_other_package() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun rotate_rejects_unknown_seal_version() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -377,7 +377,7 @@ fun rotate_rejects_unknown_seal_version() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun rotate_rejects_header_only() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -387,7 +387,7 @@ fun rotate_rejects_header_only() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun rotate_rejects_empty_key() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -397,7 +397,7 @@ fun rotate_rejects_empty_key() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotMember)]
 fun rotate_rejects_outsider() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -407,7 +407,7 @@ fun rotate_rejects_outsider() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotMember)]
 fun rotate_rejects_former_member() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -430,7 +430,7 @@ fun seal_approves_members_for_existing_versions() {
     finish(t, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun seal_rejects_non_member() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -440,7 +440,7 @@ fun seal_rejects_non_member() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun seal_rejects_creator_outside_the_thread() {
     let (mut scenario, clock) = setup();
     scenario.next_tx(CAROL);
@@ -451,7 +451,7 @@ fun seal_rejects_creator_outside_the_thread() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun seal_rejects_missing_version() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -461,7 +461,7 @@ fun seal_rejects_missing_version() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun seal_rejects_other_thread_id() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -471,7 +471,7 @@ fun seal_rejects_other_thread_id() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun seal_rejects_short_id() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -481,7 +481,7 @@ fun seal_rejects_short_id() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun seal_rejects_long_id() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -504,7 +504,7 @@ fun seal_ignores_version_gate() {
     finish(t, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun removed_member_loses_seal_access() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -536,7 +536,7 @@ fun add_members_skips_current() {
     finish(t, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotAdmin)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotAdmin)]
 fun add_members_requires_admin() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -600,7 +600,7 @@ fun readding_opens_a_new_period() {
     finish(t, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ERemovesSelf)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ERemovesSelf)]
 fun remove_members_rejects_self() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -610,7 +610,7 @@ fun remove_members_rejects_self() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotMember)]
 fun remove_members_rejects_non_member() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -620,7 +620,7 @@ fun remove_members_rejects_non_member() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotMember)]
 fun remove_members_rejects_former_member() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -631,7 +631,7 @@ fun remove_members_rejects_former_member() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongKeyVersion)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongKeyVersion)]
 fun remove_members_rejects_stale_version() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -641,7 +641,7 @@ fun remove_members_rejects_stale_version() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun remove_members_checks_ciphertext() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -651,7 +651,7 @@ fun remove_members_checks_ciphertext() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotAdmin)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotAdmin)]
 fun remove_members_requires_admin() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -712,7 +712,7 @@ fun remove_members_clears_rotation_due() {
     finish(t, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotMember)]
 fun leave_requires_membership() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -722,7 +722,7 @@ fun leave_requires_membership() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotMember)]
 fun leave_twice_fails() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -733,7 +733,7 @@ fun leave_twice_fails() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ELastAdmin)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ELastAdmin)]
 fun last_admin_cannot_leave_others() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -785,7 +785,7 @@ fun admins_add_and_remove() {
     finish(t, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotMember)]
 fun add_admins_requires_member() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -795,7 +795,7 @@ fun add_admins_requires_member() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotAdmin)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotAdmin)]
 fun add_admins_requires_admin() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -805,7 +805,7 @@ fun add_admins_requires_admin() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotAnAdmin)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotAnAdmin)]
 fun remove_admins_rejects_non_admin_target() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -815,7 +815,7 @@ fun remove_admins_rejects_non_admin_target() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ELastAdmin)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ELastAdmin)]
 fun remove_admins_keeps_one() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -849,7 +849,7 @@ fun set_gateway_starts_new_term() {
     finish(t, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ESameGateway)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ESameGateway)]
 fun set_gateway_rejects_current() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -859,7 +859,7 @@ fun set_gateway_rejects_current() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotAdmin)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotAdmin)]
 fun set_gateway_requires_admin() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -871,7 +871,7 @@ fun set_gateway_requires_admin() {
 
 // === Version gate ===
 
-#[test, expected_failure(abort_code = quilt_relay::version::EWrongVersion)]
+#[test, expected_failure(abort_code = voidwire_msg::version::EWrongVersion)]
 fun mutations_reject_old_version() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -890,11 +890,11 @@ fun anyone_migrates() {
     let mut t = take(&scenario, id);
     t.set_version_for_testing(0);
     t.migrate();
-    assert_eq!(t.version(), quilt_relay::version::current());
+    assert_eq!(t.version(), voidwire_msg::version::current());
     finish(t, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::version::ENotUpgrade)]
+#[test, expected_failure(abort_code = voidwire_msg::version::ENotUpgrade)]
 fun migrate_rejects_current() {
     let (mut scenario, clock) = setup();
     let id = create_dm(&mut scenario, &clock);
@@ -953,7 +953,7 @@ fun ou_and_members_threads_share_nonces() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotGovernanceMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotGovernanceMember)]
 fun create_ou_requires_board() {
     let (mut scenario, clock) = setup();
     let board = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -961,7 +961,7 @@ fun create_ou_requires_board() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotGovernanceMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotGovernanceMember)]
 fun staked_ou_has_no_governance_members() {
     let (mut scenario, clock) = setup();
     let staked = ou::mock_new(vector[ALICE], true, scenario.ctx());
@@ -969,7 +969,7 @@ fun staked_ou_has_no_governance_members() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun create_ou_checks_ciphertext() {
     let (mut scenario, clock) = setup();
     let board = ou::mock_new(vector[ALICE], false, scenario.ctx());
@@ -978,7 +978,7 @@ fun create_ou_checks_ciphertext() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun ou_seal_rejects_removed_board_member() {
     let (mut scenario, clock) = setup();
     let mut board = ou::mock_new(vector[ALICE, BOB], false, scenario.ctx());
@@ -990,7 +990,7 @@ fun ou_seal_rejects_removed_board_member() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun ou_seal_rejects_non_board() {
     let (mut scenario, clock) = setup();
     let board = ou::mock_new(vector[ALICE, BOB], false, scenario.ctx());
@@ -1001,7 +1001,7 @@ fun ou_seal_rejects_non_board() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun ou_seal_rejects_other_ou() {
     let (mut scenario, clock) = setup();
     let board = ou::mock_new(vector[ALICE, BOB], false, scenario.ctx());
@@ -1013,7 +1013,7 @@ fun ou_seal_rejects_other_ou() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun members_seal_rejects_ou_thread() {
     let (mut scenario, clock) = setup();
     let board = ou::mock_new(vector[ALICE, BOB], false, scenario.ctx());
@@ -1024,7 +1024,7 @@ fun members_seal_rejects_ou_thread() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotGovernanceMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotGovernanceMember)]
 fun rotate_key_ou_requires_board() {
     let (mut scenario, clock) = setup();
     let board = ou::mock_new(vector[ALICE, BOB], false, scenario.ctx());
@@ -1035,7 +1035,7 @@ fun rotate_key_ou_requires_board() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongOU)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongOU)]
 fun rotate_key_ou_rejects_other_ou() {
     let (mut scenario, clock) = setup();
     let board = ou::mock_new(vector[ALICE, BOB], false, scenario.ctx());
@@ -1047,7 +1047,7 @@ fun rotate_key_ou_rejects_other_ou() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun rotate_key_ou_checks_ciphertext() {
     let (mut scenario, clock) = setup();
     let board = ou::mock_new(vector[ALICE, BOB], false, scenario.ctx());
@@ -1058,7 +1058,7 @@ fun rotate_key_ou_checks_ciphertext() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotGovernanceMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotGovernanceMember)]
 fun set_gateway_ou_requires_board() {
     let (mut scenario, clock) = setup();
     let board = ou::mock_new(vector[ALICE, BOB], false, scenario.ctx());
@@ -1069,7 +1069,7 @@ fun set_gateway_ou_requires_board() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongScope)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongScope)]
 fun ou_thread_has_no_member_list() {
     let (mut scenario, clock) = setup();
     let board = ou::mock_new(vector[ALICE, BOB], false, scenario.ctx());
@@ -1080,7 +1080,7 @@ fun ou_thread_has_no_member_list() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongScope)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongScope)]
 fun members_rotate_rejects_ou_thread() {
     let (mut scenario, clock) = setup();
     let board = ou::mock_new(vector[ALICE, BOB], false, scenario.ctx());
@@ -1091,7 +1091,7 @@ fun members_rotate_rejects_ou_thread() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongScope)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongScope)]
 fun set_gateway_rejects_ou_thread() {
     let (mut scenario, clock) = setup();
     let board = ou::mock_new(vector[ALICE, BOB], false, scenario.ctx());
@@ -1232,7 +1232,7 @@ fun members_ou_creator_on_board_has_no_rotation_due() {
     finish_with(t, org, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoOu)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoOu)]
 fun create_members_ou_requires_an_ou() {
     let (mut scenario, clock) = setup();
     let e = thread::ou_epochs_new(scenario.ctx());
@@ -1240,7 +1240,7 @@ fun create_members_ou_requires_an_ou() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ETooManyOus)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ETooManyOus)]
 fun create_members_ou_rejects_nine_ous() {
     let (mut scenario, clock) = setup();
     let mut e = thread::ou_epochs_new(scenario.ctx());
@@ -1254,7 +1254,7 @@ fun create_members_ou_rejects_nine_ous() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EBadKeyCiphertext)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EBadKeyCiphertext)]
 fun create_members_ou_checks_ciphertext() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[ALICE], false, scenario.ctx());
@@ -1275,7 +1275,7 @@ fun create_members_ou_checks_ciphertext() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EDuplicateOu)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EDuplicateOu)]
 fun ou_epochs_rejects_a_duplicate() {
     let (mut scenario, _clock) = setup();
     let org = ou::mock_new(vector[ALICE], false, scenario.ctx());
@@ -1284,7 +1284,7 @@ fun ou_epochs_rejects_a_duplicate() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongSender)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongSender)]
 fun ou_epochs_rejects_another_sender() {
     let (mut scenario, _clock) = setup();
     let a = ou::mock_new(vector[ALICE], false, scenario.ctx());
@@ -1295,7 +1295,7 @@ fun ou_epochs_rejects_another_sender() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongSender)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongSender)]
 fun create_members_ou_rejects_another_senders_epochs() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[ALICE], false, scenario.ctx());
@@ -1349,7 +1349,7 @@ fun add_ous_attaches_without_rotating() {
     scenario.end();
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotAdmin)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotAdmin)]
 fun add_ous_requires_admin() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1362,7 +1362,7 @@ fun add_ous_requires_admin() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ETooManyOus)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ETooManyOus)]
 fun add_ous_rejects_a_ninth() {
     let (mut scenario, clock) = setup();
     let mut e = thread::ou_epochs_new(scenario.ctx());
@@ -1381,7 +1381,7 @@ fun add_ous_rejects_a_ninth() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongScope)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongScope)]
 fun add_ous_rejects_members_thread() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[ALICE], false, scenario.ctx());
@@ -1441,7 +1441,7 @@ fun remove_ous_rotates_and_readding_opens_a_period() {
     scenario.end();
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun members_ou_seal_rejects_removed_ou() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1458,7 +1458,7 @@ fun members_ou_seal_rejects_removed_ou() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EOusMismatch)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EOusMismatch)]
 fun remove_ous_needs_epochs_of_exactly_the_rest() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1473,7 +1473,7 @@ fun remove_ous_needs_epochs_of_exactly_the_rest() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoOu)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoOu)]
 fun remove_ous_keeps_one() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1485,7 +1485,7 @@ fun remove_ous_keeps_one() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EOuNotAttached)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EOuNotAttached)]
 fun remove_ous_rejects_unattached() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1498,7 +1498,7 @@ fun remove_ous_rejects_unattached() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotAdmin)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotAdmin)]
 fun remove_ous_requires_admin() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1525,7 +1525,7 @@ fun rotate_key_members_ou_by_listed_member() {
     finish_with(t, org, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENotMember)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENotMember)]
 fun rotate_key_members_ou_rejects_outsider() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1537,7 +1537,7 @@ fun rotate_key_members_ou_rejects_outsider() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EOusMismatch)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EOusMismatch)]
 fun rotate_key_members_ou_needs_every_attached_ou() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1551,7 +1551,7 @@ fun rotate_key_members_ou_needs_every_attached_ou() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EOusMismatch)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EOusMismatch)]
 fun rotate_key_members_ou_rejects_unattached_ou() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1582,7 +1582,7 @@ fun remove_members_members_ou_rotates() {
     finish_with(t, org, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ERemovesSelf)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ERemovesSelf)]
 fun remove_members_members_ou_rejects_self() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1616,7 +1616,7 @@ fun members_ou_has_a_member_list() {
     finish_with(t, org, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ELastAdmin)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ELastAdmin)]
 fun members_ou_last_admin_cannot_leave_even_alone() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1642,7 +1642,7 @@ fun members_ou_admin_leaves_after_adding_another() {
     finish_with(t, org, clock, scenario);
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongScope)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongScope)]
 fun members_ou_rejects_rotate_key() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1653,7 +1653,7 @@ fun members_ou_rejects_rotate_key() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongScope)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongScope)]
 fun members_ou_rejects_remove_members() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1665,7 +1665,7 @@ fun members_ou_rejects_remove_members() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::EWrongScope)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::EWrongScope)]
 fun rotate_key_members_ou_rejects_members_thread() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[ALICE], false, scenario.ctx());
@@ -1677,7 +1677,7 @@ fun rotate_key_members_ou_rejects_members_thread() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun members_ou_seal_rejects_unattached_ou() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1689,7 +1689,7 @@ fun members_ou_seal_rejects_unattached_ou() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun members_ou_seal_rejects_non_board() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1700,7 +1700,7 @@ fun members_ou_seal_rejects_non_board() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun members_ou_seal_rejects_unknown_key_version() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[BOB], false, scenario.ctx());
@@ -1711,7 +1711,7 @@ fun members_ou_seal_rejects_unknown_key_version() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::thread::ENoAccess)]
+#[test, expected_failure(abort_code = voidwire_msg::thread::ENoAccess)]
 fun members_ou_seal_rejects_members_thread() {
     let (mut scenario, clock) = setup();
     let org = ou::mock_new(vector[ALICE, BOB], false, scenario.ctx());

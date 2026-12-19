@@ -1,6 +1,6 @@
 // Pieces shared by post cards, the post page and comments.
 
-import type { QuiltMessage } from '@quilt-relay/sdk';
+import type { QuiltMessage } from '@voidwire/msg-sdk';
 import { useState } from 'react';
 import { timeAgo } from '../posts.ts';
 

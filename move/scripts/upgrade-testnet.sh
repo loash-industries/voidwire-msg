@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Upgrade the quilt_relay package on Sui testnet, compatibly, with the
+# Upgrade the voidwire_msg package on Sui testnet, compatibly, with the
 # UpgradeCap in deploy/testnet/deployment.json, and record the new package ID.
 #
 #   move/scripts/upgrade-testnet.sh --dry-run   # check compatibility and gas

@@ -13,8 +13,8 @@ publish = false
 # BCS, base64/58, bech32 and Sui transaction building are hand-rolled in this
 # workspace, against test vectors.
 [workspace.dependencies]
-quilt-protocol = { path = "crates/protocol" }
-quilt-chain = { path = "crates/chain" }
+voidwire-msg-protocol = { path = "crates/protocol" }
+voidwire-msg-chain = { path = "crates/chain" }
 blake2 = { version = "0.10", default-features = false }
 ring = { version = "0.17", default-features = false }
 serde = { version = "1", features = ["derive"] }

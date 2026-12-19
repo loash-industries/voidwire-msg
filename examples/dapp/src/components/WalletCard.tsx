@@ -1,4 +1,4 @@
-import { delegationMessage } from '@quilt-relay/sdk';
+import { delegationMessage } from '@voidwire/msg-sdk';
 import { useState } from 'react';
 import { formatSui } from '../accounts.ts';
 import { explorerUrl, faucetUrl, MIN_BALANCE_MIST, type Mode } from '../config.ts';
@@ -104,7 +104,7 @@ export function SessionCard({ acct }: { acct: Account }) {
             <summary>What the wallet signed</summary>
             <p className="muted">
               {s.authType === 'session'
-                ? 'The Quilt Relay delegation text (spec 5.2). It authorizes the session key below to sign as this address until it expires:'
+                ? 'The Voidwire Msg delegation text (spec 5.2). It authorizes the session key below to sign as this address until it expires:'
                 : "Seal's session key message. Gateways accept it as the delegation too, so one signature covers both (spec 5.2):"}
             </p>
             <pre className="block">{delegationMessage(s.authType, s.delegation)}</pre>
@@ -117,7 +117,7 @@ export function SessionCard({ acct }: { acct: Account }) {
 }
 
 export function SignMessageCard({ acct }: { acct: Account }) {
-  const [text, setText] = useState('Hello from Quilt Relay');
+  const [text, setText] = useState('Hello from Voidwire Msg');
   const [result, setResult] = useState<SignResult>();
   const [err, setErr] = useState<string>();
   return (

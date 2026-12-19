@@ -7,11 +7,11 @@ use crate::feed::Hub;
 use crate::limits::RateLimiter;
 use crate::metrics::Metrics;
 use crate::threads::ThreadCache;
-use quilt_chain::graphql::Sui;
-use quilt_protocol::encoding::hex0x;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
+use voidwire_msg_chain::graphql::Sui;
+use voidwire_msg_protocol::encoding::hex0x;
 
 pub struct App {
     pub cfg: Settings,

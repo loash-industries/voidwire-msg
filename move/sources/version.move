@@ -5,7 +5,7 @@
 /// upgrade nobody can use an old package version to get around new rules.
 /// Read-only checks, `seal_approve` included, don't check the version, so keys
 /// stay available while objects migrate.
-module quilt_relay::version;
+module voidwire_msg::version;
 
 /// Bumped by every upgrade that changes a rule.
 const VERSION: u64 = 1;

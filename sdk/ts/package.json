@@ -1,7 +1,7 @@
 {
-  "name": "@quilt-relay/sdk",
+  "name": "@voidwire/msg-sdk",
   "version": "0.1.0",
-  "description": "TypeScript client SDK for Quilt Relay: batched, end-to-end encrypted messaging on Walrus and Sui",
+  "description": "TypeScript client SDK for Voidwire Msg: batched, end-to-end encrypted messaging on Walrus and Sui",
   "type": "module",
   "private": true,
   "sideEffects": false,

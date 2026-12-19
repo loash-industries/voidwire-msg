@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish quilt_relay and its localnet mocks to a Sui localnet, mint a
+# Publish voidwire_msg and its localnet mocks to a Sui localnet, mint a
 # GatewayCap for a fresh sealer key, and write deployment.json.
 #
 # Runs as the `move-publish` service in move/compose.yml, or by hand against
@@ -97,7 +97,7 @@ fund "$SEALER"
 sui client switch --address publisher >/dev/null
 
 # Publish each mock as its own package, as Walrus and Armature are on
-# testnet, then quilt_relay against them. The pubfile records each
+# testnet, then voidwire_msg against them. The pubfile records each
 # publication by source directory, and later builds link to it.
 PUBFILE="$DEPLOY_DIR/Pub.localnet.toml"
 rm -f "$PUBFILE"

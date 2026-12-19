@@ -9,7 +9,7 @@
 
 A self-contained walkthrough of the storage format. `generate.ts` builds one sealed quilt exactly as the spec (Draft v0.5) describes. `read-thread.ts` reads it back the way a client would, checking every signature, position and digest.
 
-Everything comes from fixed seeds, so every run produces the same bytes. That makes the output usable as **test vectors** for another implementation. The Rust crate `quilt-protocol` checks itself against these files.
+Everything comes from fixed seeds, so every run produces the same bytes. That makes the output usable as **test vectors** for another implementation. The Rust crate `voidwire-msg-protocol` checks itself against these files.
 
 ## Run it
 

@@ -13,10 +13,6 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use quilt_protocol::bloom;
-use quilt_protocol::encoding::{b64url, from_b64url, hex0x, parse_address};
-use quilt_protocol::names::{known, parse_msg_id};
-use quilt_protocol::{Address, Bcs, BloomFilter, Position};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -24,6 +20,10 @@ use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Pr
 use tower_http::compression::CompressionLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
+use voidwire_msg_protocol::bloom;
+use voidwire_msg_protocol::encoding::{b64url, from_b64url, hex0x, parse_address};
+use voidwire_msg_protocol::names::{known, parse_msg_id};
+use voidwire_msg_protocol::{Address, Bcs, BloomFilter, Position};
 
 /// Requests that take longer than this get a 408. Websocket upgrades answer
 /// at once and are not cut off; the longest ordinary request is a bundle
@@ -172,20 +172,20 @@ async fn info(State(app): State<AppState>) -> Json<Value> {
         scopes.extend([known::SCOPE_OU, known::SCOPE_MEMBERS_OU]);
     }
     let mut v = json!({
-        "protocol": quilt_protocol::PROTOCOL_NAME,
+        "protocol": voidwire_msg_protocol::PROTOCOL_NAME,
         "api_versions": [1],
         "gateway": app.gateway_hex,
         "network": g.network,
         "package": { "original_id": hex0x(&c.original_package_id), "current_id": hex0x(&c.package_id), "version": "1" },
         "roles": g.roles,
         "accepts": {
-            "envelope_versions": [quilt_protocol::ENVELOPE_VERSION],
+            "envelope_versions": [voidwire_msg_protocol::ENVELOPE_VERSION],
             "auth": [known::AUTH_SEAL_SESSION, known::AUTH_SESSION, known::AUTH_WALLET],
-            "wallet_schemes": quilt_chain::verify::WALLET_SCHEMES.iter().map(|(_, n)| *n).collect::<Vec<_>>(),
+            "wallet_schemes": voidwire_msg_chain::verify::WALLET_SCHEMES.iter().map(|(_, n)| *n).collect::<Vec<_>>(),
             "scopes": scopes,
             "ciphers": [known::CIPHER_AES_256_GCM],
             "compression": [known::COMPRESSION_NONE, known::COMPRESSION_ZSTD],
-            "request_auth_versions": [quilt_protocol::REQUEST_AUTH_VERSION],
+            "request_auth_versions": [voidwire_msg_protocol::REQUEST_AUTH_VERSION],
         },
         "writes": {
             "record_types": { "pack": [1], "message": [1], "chunk": [1], "meta": [1], "dir": [1] },

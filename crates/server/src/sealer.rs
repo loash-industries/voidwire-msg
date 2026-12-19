@@ -23,26 +23,28 @@
 
 use crate::api::{quilt_summary, QUILT_COLS};
 use crate::app::{now_ms, AppState};
-use quilt_chain::gateway::{quilt_sealed, Announce, GatewayChain, SealedEvent};
-use quilt_chain::graphql::Owner;
-use quilt_chain::keys::Ed25519Signer;
-use quilt_chain::walrus::Publisher;
-use quilt_protocol::bcs::Bcs;
-use quilt_protocol::encoding::{b64url, hex0x};
-use quilt_protocol::hash::bucket_of;
-use quilt_protocol::names::{chunk_patch_name, dir_patch_name, known, pack_name, META_PATCH};
-use quilt_protocol::planner::{self, pack_and_plan, Grid, Plan};
-use quilt_protocol::record::{dir_record, meta_record, pack_record};
-use quilt_protocol::{
-    bloom, subjects, Address, BlobId, Directory, DirectoryEntry, DirectoryLink, Filter,
-    MessagePack, MsgId, Position, QuiltMeta, QuiltMetaLink, Slot, ThreadEntry,
-};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio_postgres::{Client, GenericClient};
+use voidwire_msg_chain::gateway::{quilt_sealed, Announce, GatewayChain, SealedEvent};
+use voidwire_msg_chain::graphql::Owner;
+use voidwire_msg_chain::keys::Ed25519Signer;
+use voidwire_msg_chain::walrus::Publisher;
+use voidwire_msg_protocol::bcs::Bcs;
+use voidwire_msg_protocol::encoding::{b64url, hex0x};
+use voidwire_msg_protocol::hash::bucket_of;
+use voidwire_msg_protocol::names::{
+    chunk_patch_name, dir_patch_name, known, pack_name, META_PATCH,
+};
+use voidwire_msg_protocol::planner::{self, pack_and_plan, Grid, Plan};
+use voidwire_msg_protocol::record::{dir_record, meta_record, pack_record};
+use voidwire_msg_protocol::{
+    bloom, subjects, Address, BlobId, Directory, DirectoryEntry, DirectoryLink, Filter,
+    MessagePack, MsgId, Position, QuiltMeta, QuiltMetaLink, Slot, ThreadEntry,
+};
 
 type R<T> = Result<T, String>;
 
@@ -232,7 +234,7 @@ fn make_chain(app: &AppState) -> R<Option<Arc<GatewayChain>>> {
         return Ok(None);
     }
     let key = app.cfg.sealer_key.as_deref().ok_or(
-        "an anchored gateway needs a sealer key (QUILT_RELAY_SEALER_KEY or [sui] sealer_key_file)",
+        "an anchored gateway needs a sealer key (VOIDWIRE_MSG_SEALER_KEY or [sui] sealer_key_file)",
     )?;
     let signer = Ed25519Signer::parse(key).map_err(|e| format!("sealer key: {e}"))?;
     Ok(Some(Arc::new(GatewayChain::new(
@@ -1300,7 +1302,7 @@ pub async fn prune(app: &AppState) -> Result<(), tokio_postgres::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quilt_protocol::BlobId;
+    use voidwire_msg_protocol::BlobId;
 
     #[test]
     fn meta_len_bounds_the_real_record() {
@@ -1351,6 +1353,6 @@ mod tests {
     }
 
     fn blake(i: u64) -> [u8; 32] {
-        quilt_protocol::hash::blake2b256(&[&i.to_le_bytes()])
+        voidwire_msg_protocol::hash::blake2b256(&[&i.to_le_bytes()])
     }
 }

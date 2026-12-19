@@ -1,15 +1,15 @@
-# Quilt Relay: batched, encrypted messaging on Walrus and Sui
+# Voidwire Msg: batched, encrypted messaging on Walrus and Sui
 
 | | |
 |---|---|
 | Status | Draft v0.5 |
-| Date | 2026-12-18 |
-| Name | "Quilt Relay" is a working name. The protocol identifiers in Appendix B are frozen at the end of M0 whatever the final name is |
+| Date | 2026-12-19 |
+| Name | "Voidwire Msg" is a working name. The protocol identifiers in Appendix B are frozen at the end of M0 whatever the final name is |
 | Deliverables | Protocol spec and registry, Rust relay server (the reference gateway), TypeScript client SDK, one shared Sui Move package. No license yet (14) |
 
 ## 1. Summary
 
-Quilt Relay is an open messaging protocol for Sui apps. It stores end-to-end encrypted messages on Walrus instead of on Sui. Clients encrypt and sign each message, then hand it to a gateway. A gateway is an independently run service with a message queue that relays messages live and publishes them to Walrus. Anyone can run one. Every gateway uses the same Move package, the same record formats and the same API, so a client built for one gateway works with all of them.
+Voidwire Msg is an open messaging protocol for Sui apps. It stores end-to-end encrypted messages on Walrus instead of on Sui. Clients encrypt and sign each message, then hand it to a gateway. A gateway is an independently run service with a message queue that relays messages live and publishes them to Walrus. Anyone can run one. Every gateway uses the same Move package, the same record formats and the same API, so a client built for one gateway works with all of them.
 
 A gateway's only on-chain presence is a `GatewayCap` it mints for itself, with no permission needed. The cap's object ID is the gateway's ID. The cap points at the gateway's newest quilt, and only its holder can announce quilts under that ID. Endpoints, status and everything else about a gateway live off chain.
 
@@ -118,7 +118,7 @@ Sections 5, 6, 7.1, 7.2 and 8.2 are the protocol. A gateway, indexer or client t
 
 Storing a message directly in a Sui object locks about 7,600 MIST of storage deposit per byte, so a 1,800-character message costs about 0.0165 SUI, and at 2.5 million messages a day that's millions of dollars a year. Walrus is far cheaper per byte, but only in bulk.
 
-Walrus bills by encoded size in 1 MiB units, and every blob carries about 61 MiB of fixed metadata however small it is. A single message stored as its own blob costs the 63-unit minimum. A quilt packs many small files, called patches, into one blob, and each patch can still be read on its own through its QuiltPatchId. A quilt holds at most 666 patches, so Quilt Relay packs many messages into each patch. A 24 MiB quilt of about 18,000 messages bills 174 units, against 63 for an empty one, which spreads the fixed cost thin.
+Walrus bills by encoded size in 1 MiB units, and every blob carries about 61 MiB of fixed metadata however small it is. A single message stored as its own blob costs the 63-unit minimum. A quilt packs many small files, called patches, into one blob, and each patch can still be read on its own through its QuiltPatchId. A quilt holds at most 666 patches, so Voidwire Msg packs many messages into each patch. A 24 MiB quilt of about 18,000 messages bills 174 units, against 63 for an empty one, which spreads the fixed cost thin.
 
 Sui costs become per quilt too. Registering and certifying a blob costs about 0.0022 SUI whatever it holds.
 
@@ -209,7 +209,7 @@ A message moves through `queued` (client outbox), `accepted` (the gateway answer
 
 ## 5. Protocol
 
-Every struct is BCS-encoded. Hashes are BLAKE2b-256 unless stated otherwise. Domain separators are ASCII strings starting with `quilt-relay/v1/`, and `‖` means concatenation. `Address` is 32 bytes, and holds either a Sui address or a Sui object ID.
+Every struct is BCS-encoded. Hashes are BLAKE2b-256 unless stated otherwise. Domain separators are ASCII strings starting with `voidwire-msg/v1/`, and `‖` means concatenation. `Address` is 32 bytes, and holds either a Sui address or a Sui object ID.
 
 Three rules apply to every struct in this section:
 
@@ -310,7 +310,7 @@ struct Delegation {
 }
 ```
 
-The signing digest is `blake2b("quilt-relay/v1/envelope" ‖ BCS(envelope without auth))`. A session key signs the digest with its scheme. A wallet signs it as a Sui personal message.
+The signing digest is `blake2b("voidwire-msg/v1/envelope" ‖ BCS(envelope without auth))`. A session key signs the digest with its scheme. A wallet signs it as a Sui personal message.
 
 Wallets prompt for every signature, so signing each message with the wallet isn't usable in practice. Instead the wallet signs one delegation when the app connects, and a session key signs messages after that.
 
@@ -321,7 +321,7 @@ In `@mysten/seal` 1.5.4 the message is `Accessing keys of package <package_id, 0
 Auth type `session` is a longer-lived delegation, up to 7 days, that is ours alone. An app that wants fewer prompts over a long session can use it, at the cost of a second prompt whenever it needs Seal. The wallet signs a readable text message so users can see what they're approving. The spec fixes the exact template so any verifier can rebuild it from the `Delegation` fields:
 
 ```
-Quilt Relay session
+Voidwire Msg session
 Version: <version>
 Address: <sender, 0x-hex>
 Package: <package_id, 0x-hex>
@@ -571,9 +571,9 @@ Each message adds up to 11 principals to its quilt's filter. The gateway derives
 
 | Class | Principals for each message | Tag |
 |---|---|---|
-| Thread | The message's thread | `blake2b("quilt-relay/v1/tag/thread" ‖ thread_id)` |
-| Address | Every member if a `members` thread has 9 or fewer, otherwise just the sender. An `ou` thread keeps no member list, so just the sender. A `members-ou` thread: the sender, plus every address member if its address members and attached OUs number 9 or fewer together | `blake2b("quilt-relay/v1/tag/address" ‖ address)` |
-| OU | The thread's OU, if the thread is OU-scoped. Every attached OU, if the thread is `members-ou` | `blake2b("quilt-relay/v1/tag/ou" ‖ ou_id)` |
+| Thread | The message's thread | `blake2b("voidwire-msg/v1/tag/thread" ‖ thread_id)` |
+| Address | Every member if a `members` thread has 9 or fewer, otherwise just the sender. An `ou` thread keeps no member list, so just the sender. A `members-ou` thread: the sender, plus every address member if its address members and attached OUs number 9 or fewer together | `blake2b("voidwire-msg/v1/tag/address" ‖ address)` |
+| OU | The thread's OU, if the thread is OU-scoped. Every attached OU, if the thread is `members-ou` | `blake2b("voidwire-msg/v1/tag/ou" ‖ ou_id)` |
 
 The gateway builds a `bloom` filter like this:
 
@@ -584,7 +584,7 @@ The gateway builds a `bloom` filter like this:
 
 New filter types, such as binary fuse filters, which are about 15% smaller, get new names. A reader that meets a filter type it doesn't know treats the quilt as a possible match.
 
-New principal types get their own tag class. The registry gives each one a domain separator `quilt-relay/v1/tag/<type>` and the layout of its ID, so existing tags never change.
+New principal types get their own tag class. The registry gives each one a domain separator `voidwire-msg/v1/tag/<type>` and the layout of its ID, so existing tags never change.
 
 v1 tags are plain hashes, so anyone can test whether a given thread, address or OU appears in a quilt. Private threads in phase 2 switch to keyed tags.
 
@@ -688,7 +688,7 @@ struct AttachmentChunk {         // type "chunk", version 1
 The SDK sends an attachment like this:
 
 1. It picks a random file key and hashes the plaintext file.
-2. It splits the file into chunks of `chunk_bytes` (default 4 MiB) and encrypts each one with the file key, using the envelope's cipher. The AAD is `"quilt-relay/v1/chunk" ‖ msg_id ‖ u16_le(index)`, so a chunk can't be moved to another message or position.
+2. It splits the file into chunks of `chunk_bytes` (default 4 MiB) and encrypts each one with the file key, using the envelope's cipher. The AAD is `"voidwire-msg/v1/chunk" ‖ msg_id ‖ u16_le(index)`, so a chunk can't be moved to another message or position.
 3. It encodes each chunk as a `Record`, hashes it to get its `chunk_digest` and lists the digests in `envelope.chunks`.
 4. It puts the file key, name, MIME type, size, plaintext hash and chunk range in an `AttachmentRef` inside the encrypted content.
 
@@ -902,7 +902,7 @@ Seal checks current membership, so a removed member loses access to every key ve
 
 A member's entry is never deleted. Removing them closes their current period, and adding them again opens a new one. So the Thread object itself says whether an address was a member at a past time, and a reader needs no events to check a sender (8.2). It also means nothing in this module frees storage, so a user can't collect the rebate on a deposit a sponsor paid (7.4).
 
-OU scope depends on Armature's `ou::is_governance_member` and `ou::encrypt_epoch`. `is_governance_member` is always false on staked OUs, so a staked OU can't scope a thread. The package links one Armature package, and an `OU` argument must be of that package's type (6). A package upgrade can move to a newer version of the same Armature package, but not to a separate one. If Armature is ever published again as a new package, OUs made there can't scope threads in this package until a new Quilt Relay package is published against it, and threads scoped to the old OUs stay with the old package.
+OU scope depends on Armature's `ou::is_governance_member` and `ou::encrypt_epoch`. `is_governance_member` is always false on staked OUs, so a staked OU can't scope a thread. The package links one Armature package, and an `OU` argument must be of that package's type (6). A package upgrade can move to a newer version of the same Armature package, but not to a separate one. If Armature is ever published again as a new package, OUs made there can't scope threads in this package until a new Voidwire Msg package is published against it, and threads scoped to the old OUs stay with the old package.
 
 Board membership means what Armature's `ou::is_governance_member` returns. Seal and the package call that function. A gateway or reader may instead compute the same answer from the OU's data. On testnet today, the sender is a key in `ou.governance.members`, and the last of their tenures has no `left` time. If Armature changes the function, that data rule follows it.
 
@@ -1113,7 +1113,7 @@ struct RequestAuth {
     issued_at_ms: u64,
     auth_type: String,           // "seal-session" or "session", as in Auth.type (5.2)
     delegation: Vec<u8>,         // BCS of SealDelegation or Delegation
-    signature: Vec<u8>,          // session key over blake2b("quilt-relay/v1/request" ‖ BCS(version through issued_at_ms))
+    signature: Vec<u8>,          // session key over blake2b("voidwire-msg/v1/request" ‖ BCS(version through issued_at_ms))
 }
 ```
 
@@ -1209,7 +1209,7 @@ A quilt has a summary only once its `QuiltSealed` event exists, so every field a
 
 ```json
 {
-  "protocol": "quilt-relay",
+  "protocol": "voidwire-msg",
   "api_versions": [1],
   "gateway": "0x<GatewayCap ID>",
   "proof": { "version": 1, "url": "https://gateway.example", "issued_at_ms": "1797620400000", "signature": "<base64url Sui signature by the cap's owner>" },
@@ -1250,7 +1250,7 @@ struct UrlProof {
 }
 ```
 
-The owner signs `blake2b("quilt-relay/v1/gateway-url" ‖ BCS(UrlProof))` as a Sui personal message. Before the SDK publishes to a URL, it reads the cap's owner from Sui and checks four things: the signature is that address's, `gateway` is the thread's home gateway, `url` is the URL it called, and `issued_at_ms` is at most 7 days old. A gateway signs a new proof at least that often, and again when its cap moves to another address.
+The owner signs `blake2b("voidwire-msg/v1/gateway-url" ‖ BCS(UrlProof))` as a Sui personal message. Before the SDK publishes to a URL, it reads the cap's owner from Sui and checks four things: the signature is that address's, `gateway` is the thread's home gateway, `url` is the URL it called, and `issued_at_ms` is at most 7 days old. A gateway signs a new proof at least that often, and again when its cap moves to another address.
 
 Without the proof, a URL could claim another gateway's ID. It couldn't announce quilts with that gateway's cap, but it could take messages and sit on them, and the sender's SDK would only notice when they failed to seal, up to a day later.
 
@@ -1279,7 +1279,7 @@ Errors use the HTTP status below and a body like `{ "error": { "code": "wrong_ga
 
 #### WebSocket
 
-`/v1/stream` uses the subprotocol `quilt-relay.v1`. Frames are JSON text, each with an `op`. Browsers can't set headers on a WebSocket, so the client authenticates in its first frame, which must arrive within 10 seconds.
+`/v1/stream` uses the subprotocol `voidwire-msg.v1`. Frames are JSON text, each with an `op`. Browsers can't set headers on a WebSocket, so the client authenticates in its first frame, which must arrive within 10 seconds.
 
 | Direction | Frame | Meaning |
 |---|---|---|
@@ -1305,17 +1305,17 @@ Feed items are addressed by subjects in NATS subject syntax: tokens separated by
 
 | Subject | Payload | Published when |
 |---|---|---|
-| `quilt-relay.v1.<gateway>.thread.<thread_id>.msg` | `{ "position": "0.41", "record": "<base64url Record>", "chunks": [<sizes>] }` | The gateway accepts a message. In `seq` order per thread |
-| `quilt-relay.v1.<gateway>.thread.<thread_id>.sealed` | `{ "blob_id": "...", "tx_digest": "...", "messages": [{ "msg_id": "...", "position": "0.41", "quilt_patch_id": "...", "slot": { "pack": 3, "index": 12 } }] }` | A quilt holding this thread's messages is certified and announced |
-| `quilt-relay.v1.<gateway>.quilt` | A quilt summary, as in `/v1/quilts` | Any quilt is announced |
+| `voidwire-msg.v1.<gateway>.thread.<thread_id>.msg` | `{ "position": "0.41", "record": "<base64url Record>", "chunks": [<sizes>] }` | The gateway accepts a message. In `seq` order per thread |
+| `voidwire-msg.v1.<gateway>.thread.<thread_id>.sealed` | `{ "blob_id": "...", "tx_digest": "...", "messages": [{ "msg_id": "...", "position": "0.41", "quilt_patch_id": "...", "slot": { "pack": 3, "index": 12 } }] }` | A quilt holding this thread's messages is certified and announced |
+| `voidwire-msg.v1.<gateway>.quilt` | A quilt summary, as in `/v1/quilts` | Any quilt is announced |
 
-A follower subscribes to `quilt-relay.v1.<gateway>.>` for one gateway's whole feed, or `quilt-relay.v1.*.thread.<thread_id>.>` for one thread wherever it's homed. Subjects for new item types may be added, and followers ignore ones they don't know.
+A follower subscribes to `voidwire-msg.v1.<gateway>.>` for one gateway's whole feed, or `voidwire-msg.v1.*.thread.<thread_id>.>` for one thread wherever it's homed. Subjects for new item types may be added, and followers ignore ones they don't know.
 
-`/v1/feed` serves it over WebSocket with the subprotocol `quilt-relay.v1`, and needs no auth:
+`/v1/feed` serves it over WebSocket with the subprotocol `voidwire-msg.v1`, and needs no auth:
 
 | Direction | Frame | Meaning |
 |---|---|---|
-| Client | `{ "op": "subscribe", "subjects": ["quilt-relay.v1.0x....>"], "after": "<cursor>" }` | Sends every item after the cursor, then live items. Without `after`, starts live |
+| Client | `{ "op": "subscribe", "subjects": ["voidwire-msg.v1.0x....>"], "after": "<cursor>" }` | Sends every item after the cursor, then live items. Without `after`, starts live |
 | Client | `{ "op": "unsubscribe", "subjects": ["..."] }` | |
 | Gateway | `{ "op": "item", "subject": "...", "cursor": "<cursor>", "data": { ... } }` | One feed item |
 | Gateway | `{ "op": "error", "code": "...", "message": "..." }` | For example `rate_limited`, or `cursor_expired` when `after` is older than the gateway keeps |
@@ -1524,7 +1524,7 @@ The example below is the target API. [sdk/ts/README.md](../sdk/ts/README.md) doc
 - These aren't built yet: `gatewayKeys`, `indexerUrl`, the `source` history option, creating `ou`-scoped threads, `moveGateway`, `threads.rebuild` and `discover`.
 
 ```ts
-const client = new QuiltRelayClient({
+const client = new VoidwireMsgClient({
   sui,                         // Sui client (gRPC or GraphQL)
   seal,                        // SealClient
   wallet,                      // signs transactions and personal messages
@@ -1858,15 +1858,15 @@ These are fixed when M0 ends and never change afterwards, even if the product is
 |---|---|
 | Record magic | `0x534d` ("SM") |
 | Record framing format | `1` |
-| Domain separator prefix | `quilt-relay/v1/` |
+| Domain separator prefix | `voidwire-msg/v1/` |
 | Domain separators | `envelope`, `request`, `chunk`, `gateway-url`, `tag/thread`, `tag/address`, `tag/ou` |
-| Delegation text first line | `Quilt Relay session` |
+| Delegation text first line | `Voidwire Msg session` |
 | Pack patch names | `p` followed by a decimal pack index |
 | Chunk patch names | `m` followed by base64url(`msg_id`), `.` and a decimal index |
 | Special patch names | `quilt.meta`, and `quilt.dir.` followed by a decimal bucket |
-| WebSocket subprotocol | `quilt-relay.v1` |
-| Feed subject prefix | `quilt-relay.v1.` |
+| WebSocket subprotocol | `voidwire-msg.v1` |
+| Feed subject prefix | `voidwire-msg.v1.` |
 | HTTP headers | `Quilt-Auth`, `Quilt-Units` |
 | API path prefix | `/v1/` |
-| `/v1/info` protocol field | `quilt-relay` |
+| `/v1/info` protocol field | `voidwire-msg` |
 | Move modules | `gateway`, `thread`, `version` |

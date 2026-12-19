@@ -4,8 +4,8 @@
 use crate::graphql::Sui;
 use crate::objects::{is_thread_type, KeyVersion, MemberInfo, Thread};
 use crate::Error;
-use quilt_protocol::encoding::hex0x;
-use quilt_protocol::Address;
+use voidwire_msg_protocol::encoding::hex0x;
+use voidwire_msg_protocol::Address;
 
 /// The thread, or `None` if no object has that ID. An object of another
 /// type, including a `thread::Thread` from another package, is an error.

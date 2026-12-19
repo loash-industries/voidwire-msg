@@ -1,4 +1,4 @@
-// QuiltRelayClient: the SDK's entry point (spec 8).
+// VoidwireMsgClient: the SDK's entry point (spec 8).
 
 import { assertSendableSession, buildRequestAuth, createSealSessionDelegation, createSessionDelegation, type SessionAuthority, type WalletSigner } from './auth.ts';
 import { chunkDigest, decryptAttachment, type FileInput, prepareAttachments } from './attachments.ts';
@@ -17,7 +17,7 @@ import { chunkName, messageAt } from './record.ts';
 import { type CreateThreadInput, homeGateway, type Membership, type ThreadBackend, type ThreadInfo } from './threads/types.ts';
 import { nodeZstdCodec, type ZstdCodec } from './zstd.ts';
 
-export interface QuiltRelayClientOptions {
+export interface VoidwireMsgClientOptions {
   wallet: WalletSigner;
   /** Where new threads are homed, and the default for reads. */
   gatewayUrl: string;
@@ -26,7 +26,7 @@ export interface QuiltRelayClientOptions {
   /** Read through this gateway instead of each thread's home gateway. */
   readGatewayUrl?: string;
   /** Thread objects and keys: `suiThreads(...)` for the real protocol, or a dev registry. */
-  threads: ThreadBackend | ((client: QuiltRelayClient) => ThreadBackend);
+  threads: ThreadBackend | ((client: VoidwireMsgClient) => ThreadBackend);
   /** Default `seal-session` when the backend is Sui, `session` otherwise (5.2, 8.3). */
   auth?: { type?: SessionAuthTypeName; ttlMs?: number; packageId?: string; suiClient?: any };
   zstd?: ZstdCodec;
@@ -111,12 +111,12 @@ const NOT_MEMBER_RETRY_MS = 2_000;
 
 type StreamEntry = { stream: GatewayStream; handlers: Set<SubscribeHandlers>; threads: Map<string, number> };
 
-export class QuiltRelayClient {
+export class VoidwireMsgClient {
   readonly wallet: WalletSigner;
   readonly outbox: Outbox;
   readonly backend: ThreadBackend;
   session?: SessionAuthority;
-  #opts: QuiltRelayClientOptions;
+  #opts: VoidwireMsgClientOptions;
   #http = new Map<string, GatewayHttp>();
   #urls = new Map<string, string>(); // gateway ID -> URL, added only after /v1/info confirms the ID
   #members = new Map<string, { at: number; m: Promise<Membership> }>();
@@ -125,7 +125,7 @@ export class QuiltRelayClient {
   #zstdReady: Promise<void>;
   #sending = new Map<string, Promise<SendResult>>();
 
-  constructor(opts: QuiltRelayClientOptions) {
+  constructor(opts: VoidwireMsgClientOptions) {
     this.#opts = opts;
     this.wallet = opts.wallet;
     this.outbox = opts.outbox ?? new Outbox();

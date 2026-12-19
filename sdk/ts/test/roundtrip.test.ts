@@ -94,7 +94,7 @@ describe('session delegation', () => {
     const pkg = '0x' + 'ab'.repeat(32);
     const s = await createSessionDelegation(keypairWallet(kp), { packageId: pkg, nowMs: Date.parse('2027-01-01T00:00:00Z'), ttlMs: 3600_000 });
     const lines = delegationMessage(s.authType, s.delegation).split('\n');
-    expect(lines.slice(0, 4)).toEqual(['Quilt Relay session', 'Version: 1', `Address: ${kp.toSuiAddress()}`, `Package: ${pkg}`]);
+    expect(lines.slice(0, 4)).toEqual(['Voidwire Msg session', 'Version: 1', `Address: ${kp.toSuiAddress()}`, `Package: ${pkg}`]);
     expect(lines[4]).toMatch(/^Session key: ed25519:/);
     expect(lines[5]).toBe('Expires: 2027-01-01T01:00:00.000Z');
     expect(normalizeId(asBytes(B.Delegation.parse(s.delegation).package_id))).toBe(pkg);

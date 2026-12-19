@@ -5,10 +5,10 @@
 
 use crate::http::Http;
 use crate::Error;
-use quilt_protocol::encoding::{from_b64url, hex0x, parse_address};
-use quilt_protocol::{Address, BlobId};
 use serde_json::Value;
 use std::time::Duration;
+use voidwire_msg_protocol::encoding::{from_b64url, hex0x, parse_address};
+use voidwire_msg_protocol::{Address, BlobId};
 
 pub const TESTNET_PUBLISHER: &str = "https://publisher.walrus-testnet.walrus.space";
 pub const TESTNET_AGGREGATOR: &str = "https://aggregator.walrus-testnet.walrus.space";
@@ -69,7 +69,7 @@ impl Publisher {
     }
 
     /// Stores patches as one quilt. Identifiers are patch names; they must
-    /// not contain `"` or CR/LF, which Quilt Relay names never do.
+    /// not contain `"` or CR/LF, which Voidwire Msg names never do.
     pub async fn store_quilt(
         &self,
         patches: &[(String, Vec<u8>)],
@@ -84,7 +84,10 @@ impl Publisher {
         let mut rnd = [0u8; 16];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut rnd)
             .map_err(|_| Error::Walrus("no randomness".into()))?;
-        let boundary = format!("quilt-relay-{}", quilt_protocol::encoding::hex(&rnd));
+        let boundary = format!(
+            "voidwire-msg-{}",
+            voidwire_msg_protocol::encoding::hex(&rnd)
+        );
         // Permanent, so the gateway can't delete a quilt before its end epoch.
         let mut url = format!(
             "{}/v1/quilts?epochs={epochs}&permanent=true&quilt_version=V1",

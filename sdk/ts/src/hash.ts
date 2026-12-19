@@ -3,7 +3,7 @@
 import { blake2b } from '@noble/hashes/blake2.js';
 import { type Bytes, concat, utf8 } from './bytes.ts';
 
-export const DOMAIN_PREFIX = 'quilt-relay/v1/';
+export const DOMAIN_PREFIX = 'voidwire-msg/v1/';
 
 export type DomainName = 'envelope' | 'request' | 'chunk' | 'gateway-url' | 'tag/thread' | 'tag/address' | 'tag/ou' | `tag/${string}`;
 

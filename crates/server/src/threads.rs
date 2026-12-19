@@ -10,16 +10,16 @@
 //! change without touching the Thread: see `ous`.
 
 use crate::ous::OuCache;
-use quilt_chain::graphql::Sui;
-use quilt_chain::objects::{is_thread_type, KeyVersion, Thread};
-use quilt_chain::Error;
-use quilt_protocol::encoding::hex0x;
-use quilt_protocol::hash::{address_tag, ou_tag, thread_tag};
-use quilt_protocol::names::known;
-use quilt_protocol::{Address, Digest};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use voidwire_msg_chain::graphql::Sui;
+use voidwire_msg_chain::objects::{is_thread_type, KeyVersion, Thread};
+use voidwire_msg_chain::Error;
+use voidwire_msg_protocol::encoding::hex0x;
+use voidwire_msg_protocol::hash::{address_tag, ou_tag, thread_tag};
+use voidwire_msg_protocol::names::known;
+use voidwire_msg_protocol::{Address, Digest};
 
 /// Threads with at most this many principals (address members, plus
 /// attached OUs on a `members-ou` thread) put every member's address tag in
@@ -178,7 +178,7 @@ impl ThreadCache {
                 (Scope::Ou(ou), vec![ou])
             }
             known::SCOPE_MEMBERS_OU => {
-                let all = quilt_chain::ou::attachments(&self.sui, &thread).await?;
+                let all = voidwire_msg_chain::ou::attachments(&self.sui, &thread).await?;
                 (
                     Scope::MembersOu,
                     all.into_iter()
@@ -195,7 +195,7 @@ impl ThreadCache {
         // entries) goes without the shortcut.
         let listed = matches!(scope, Scope::Members | Scope::MembersOu);
         let small_members = if listed && thread.member_count + ous.len() as u64 <= SMALL_THREAD {
-            quilt_chain::threads::all_members(&self.sui, &thread, MEMBER_HISTORY)
+            voidwire_msg_chain::threads::all_members(&self.sui, &thread, MEMBER_HISTORY)
                 .await?
                 .map(|all| {
                     all.into_iter()
@@ -291,7 +291,7 @@ impl ThreadCache {
                 return Ok(e.clone());
             }
         }
-        let e = quilt_chain::ou::key_ou_epochs(&self.sui, &t.thread, v).await?;
+        let e = voidwire_msg_chain::ou::key_ou_epochs(&self.sui, &t.thread, v).await?;
         let mut m = self.key_ou_epochs.lock().unwrap();
         if m.len() > 100_000 {
             m.clear();
@@ -310,7 +310,7 @@ impl ThreadCache {
                 return Ok(*yes);
             }
         }
-        let yes = quilt_chain::threads::member(&self.sui, &t.thread, who)
+        let yes = voidwire_msg_chain::threads::member(&self.sui, &t.thread, who)
             .await?
             .is_some_and(|m| m.is_current());
         let mut m = self.members.lock().unwrap();
@@ -326,7 +326,7 @@ impl ThreadCache {
         if let Some(kv) = self.keys.lock().unwrap().get(&k) {
             return Ok(kv.clone());
         }
-        let kv = quilt_chain::threads::key_version(&self.sui, &t.thread, v).await?;
+        let kv = voidwire_msg_chain::threads::key_version(&self.sui, &t.thread, v).await?;
         // A missing version may appear later; only cache what exists.
         if kv.is_some() {
             self.keys.lock().unwrap().insert(k, kv.clone());

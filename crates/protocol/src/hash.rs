@@ -6,7 +6,7 @@ use blake2::digest::consts::U32;
 use blake2::{Blake2b, Digest as _};
 
 /// The frozen domain separator prefix.
-pub const DOMAIN_PREFIX: &str = "quilt-relay/v1/";
+pub const DOMAIN_PREFIX: &str = "voidwire-msg/v1/";
 
 pub fn blake2b256(parts: &[&[u8]]) -> Digest {
     let mut h = Blake2b::<U32>::new();
@@ -23,12 +23,12 @@ fn domain(name: &str) -> Vec<u8> {
     d
 }
 
-/// `blake2b("quilt-relay/v1/envelope" ‖ BCS(envelope without auth))` (spec 5.2).
+/// `blake2b("voidwire-msg/v1/envelope" ‖ BCS(envelope without auth))` (spec 5.2).
 pub fn envelope_signing_digest(signed_bytes: &[u8]) -> Digest {
     blake2b256(&[&domain("envelope"), signed_bytes])
 }
 
-/// `blake2b("quilt-relay/v1/request" ‖ BCS(version through issued_at_ms))` (spec 7.2).
+/// `blake2b("voidwire-msg/v1/request" ‖ BCS(version through issued_at_ms))` (spec 7.2).
 pub fn request_signing_digest(signed_bytes: &[u8]) -> Digest {
     blake2b256(&[&domain("request"), signed_bytes])
 }
@@ -44,7 +44,7 @@ pub fn chunk_digest(record_bytes: &[u8]) -> Digest {
     blake2b256(&[record_bytes])
 }
 
-/// The AAD for an attachment chunk: `"quilt-relay/v1/chunk" ‖ msg_id ‖ u16_le(index)` (spec 5.10).
+/// The AAD for an attachment chunk: `"voidwire-msg/v1/chunk" ‖ msg_id ‖ u16_le(index)` (spec 5.10).
 pub fn chunk_aad(msg_id: &MsgId, index: u16) -> Vec<u8> {
     let mut v = domain("chunk");
     v.extend_from_slice(msg_id);
@@ -52,7 +52,7 @@ pub fn chunk_aad(msg_id: &MsgId, index: u16) -> Vec<u8> {
     v
 }
 
-/// A principal's Bloom filter tag: `blake2b("quilt-relay/v1/tag/<class>" ‖ id)` (spec 5.7).
+/// A principal's Bloom filter tag: `blake2b("voidwire-msg/v1/tag/<class>" ‖ id)` (spec 5.7).
 pub fn tag(class: &str, id: &[u8]) -> Digest {
     blake2b256(&[&domain(&format!("tag/{class}")), id])
 }

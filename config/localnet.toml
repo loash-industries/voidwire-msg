@@ -2,7 +2,7 @@
 # crates/server/compose.localnet.yml.
 #
 # Package, cap, Walrus package and GraphQL URL come from the deployment file
-# move-publish writes ($QUILT_RELAY_DEPLOYMENT=/deploy/deployment.json), and
+# move-publish writes ($VOIDWIRE_MSG_DEPLOYMENT=/deploy/deployment.json), and
 # the sealer key from /deploy/sealer.key. That file has walrus_mock: true, so
 # [walrus] mode becomes "localnet": quilt bytes go to Walrus testnet through
 # the public publisher, and the sealer mints a mock Blob with the same blob ID

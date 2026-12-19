@@ -1,9 +1,9 @@
 // Uses clock::set_for_testing, deprecated in favour of the builder-based
 // test_scenario clock, which these tests don't need.
 #[test_only, allow(deprecated_usage)]
-module quilt_relay::gateway_tests;
+module voidwire_msg::gateway_tests;
 
-use quilt_relay::gateway::{Self, GatewayCap, QuiltSealed};
+use voidwire_msg::gateway::{Self, GatewayCap, QuiltSealed};
 use std::string::String;
 use std::unit_test::{assert_eq, destroy};
 use sui::clock::{Self, Clock};
@@ -69,7 +69,7 @@ fun mint_gives_cap_to_sender() {
     assert_eq!(cap.directory(), option::none());
     assert_eq!(cap.dir_buckets(), 0);
     assert_eq!(cap.created_at_ms(), NOW_MS);
-    assert_eq!(cap.version(), quilt_relay::version::current());
+    assert_eq!(cap.version(), voidwire_msg::version::current());
     scenario.return_to_sender(cap);
     destroy(clock);
     scenario.end();
@@ -109,7 +109,7 @@ fun announce_moves_head_and_emits() {
     assert_eq!(e.sealed_prev_blob_id(), option::none());
     assert_eq!(e.sealed_end_epoch(), 26);
     assert_eq!(e.sealed_filter(), x"01020304");
-    assert_eq!(e.sealed_package_version(), quilt_relay::version::current());
+    assert_eq!(e.sealed_package_version(), voidwire_msg::version::current());
     assert_eq!(e.sealed_announced_at_ms(), NOW_MS);
 
     // The next quilt links back and carries a directory.
@@ -141,7 +141,7 @@ fun announce_moves_head_and_emits() {
     scenario.end();
 }
 
-#[test, expected_failure(abort_code = quilt_relay::gateway::EWrongQuiltSeq)]
+#[test, expected_failure(abort_code = voidwire_msg::gateway::EWrongQuiltSeq)]
 fun announce_rejects_skipped_seq() {
     let (mut scenario, clock) = setup();
     let mut cap = scenario.take_from_sender<GatewayCap>();
@@ -150,7 +150,7 @@ fun announce_rejects_skipped_seq() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::gateway::EWrongPrev)]
+#[test, expected_failure(abort_code = voidwire_msg::gateway::EWrongPrev)]
 fun announce_rejects_wrong_prev() {
     let (mut scenario, clock) = setup();
     let mut cap = scenario.take_from_sender<GatewayCap>();
@@ -159,7 +159,7 @@ fun announce_rejects_wrong_prev() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::gateway::EWrongPrev)]
+#[test, expected_failure(abort_code = voidwire_msg::gateway::EWrongPrev)]
 fun announce_rejects_missing_prev_after_first() {
     let (mut scenario, clock) = setup();
     let mut cap = scenario.take_from_sender<GatewayCap>();
@@ -170,7 +170,7 @@ fun announce_rejects_missing_prev_after_first() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::gateway::EAlreadyHead)]
+#[test, expected_failure(abort_code = voidwire_msg::gateway::EAlreadyHead)]
 fun announce_rejects_same_blob_twice() {
     let (mut scenario, clock) = setup();
     let mut cap = scenario.take_from_sender<GatewayCap>();
@@ -180,7 +180,7 @@ fun announce_rejects_same_blob_twice() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::gateway::ENotCertified)]
+#[test, expected_failure(abort_code = voidwire_msg::gateway::ENotCertified)]
 fun announce_rejects_uncertified_blob() {
     let (mut scenario, clock) = setup();
     let mut cap = scenario.take_from_sender<GatewayCap>();
@@ -189,7 +189,7 @@ fun announce_rejects_uncertified_blob() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::gateway::EDeletableBlob)]
+#[test, expected_failure(abort_code = voidwire_msg::gateway::EDeletableBlob)]
 fun announce_rejects_deletable_blob() {
     let (mut scenario, clock) = setup();
     let mut cap = scenario.take_from_sender<GatewayCap>();
@@ -199,7 +199,7 @@ fun announce_rejects_deletable_blob() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::gateway::EBadTimes)]
+#[test, expected_failure(abort_code = voidwire_msg::gateway::EBadTimes)]
 fun announce_rejects_reversed_times() {
     let (mut scenario, clock) = setup();
     let mut cap = scenario.take_from_sender<GatewayCap>();
@@ -211,7 +211,7 @@ fun announce_rejects_reversed_times() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::gateway::EBadTimes)]
+#[test, expected_failure(abort_code = voidwire_msg::gateway::EBadTimes)]
 fun announce_rejects_future_times() {
     let (mut scenario, clock) = setup();
     let mut cap = scenario.take_from_sender<GatewayCap>();
@@ -240,7 +240,7 @@ fun announce_allows_last_received_at_clock() {
     scenario.end();
 }
 
-#[test, expected_failure(abort_code = quilt_relay::gateway::EBadName)]
+#[test, expected_failure(abort_code = voidwire_msg::gateway::EBadName)]
 fun announce_rejects_bad_filter_name() {
     let (mut scenario, clock) = setup();
     let mut cap = scenario.take_from_sender<GatewayCap>();
@@ -252,7 +252,7 @@ fun announce_rejects_bad_filter_name() {
     abort
 }
 
-#[test, expected_failure(abort_code = quilt_relay::version::EWrongVersion)]
+#[test, expected_failure(abort_code = voidwire_msg::version::EWrongVersion)]
 fun announce_rejects_old_cap_version() {
     let (mut scenario, clock) = setup();
     let mut cap = scenario.take_from_sender<GatewayCap>();
@@ -268,7 +268,7 @@ fun migrate_brings_cap_current() {
     let mut cap = scenario.take_from_sender<GatewayCap>();
     cap.set_version_for_testing(0);
     cap.migrate();
-    assert_eq!(cap.version(), quilt_relay::version::current());
+    assert_eq!(cap.version(), voidwire_msg::version::current());
     let b1 = certified(&mut scenario, BLOB_1);
     announce_simple(&mut cap, &b1, 1, option::none(), &clock, &mut scenario);
     scenario.return_to_sender(cap);
@@ -277,7 +277,7 @@ fun migrate_brings_cap_current() {
     scenario.end();
 }
 
-#[test, expected_failure(abort_code = quilt_relay::version::ENotUpgrade)]
+#[test, expected_failure(abort_code = voidwire_msg::version::ENotUpgrade)]
 fun migrate_rejects_current_cap() {
     let (scenario, _clock) = setup();
     let mut cap = scenario.take_from_sender<GatewayCap>();
