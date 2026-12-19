@@ -15,6 +15,8 @@ That covers adding a field. It doesn't cover changing or removing one that `Thre
 
 ADR 0001 proposed the answer below alongside the `ou-stake` scope. The scope doesn't need it, since its new fields go in with a fresh publish before the freeze. So it's here, to be decided on its own.
 
+**This has to be decided before the freeze.** The shell is itself a layout change to `Thread`. After M0 it can't be made in an upgrade, only with a new package, which leaves every existing thread behind. So accepting this ADR after the freeze is the same as rejecting it. ADR 0001 already needs a fresh publish, and if this ADR is accepted the two go in that one publish.
+
 ## Decision
 
 `Thread` becomes a thin shell around a versioned body: `Thread { id, inner: sui::versioned::Versioned }`, holding `ThreadV1` today. A later package version migrates a thread to `ThreadV2` in its `migrate` call.
@@ -32,6 +34,16 @@ Dynamic fields remain for small additions.
    The first is the one to take unless the read paths prove too costly.
 
 2. **Where the body lives.** `Versioned` keeps the body as a dynamic field of its own UID. That UID is made when the thread is created and can't be derived from the thread's ID. So a reader fetches the Thread first and the body second, one after the other. A dynamic field on the Thread's own UID, keyed by the layout version, has an ID anyone can derive from the thread's ID, so a reader fetches both at once. The price is not using the framework's type.
+
+## Alternatives
+
+- **Replace a field with a dynamic field, and keep the old one.** Spec 6.3 already puts new fields in dynamic fields named in the registry. A field whose meaning has to change would get a replacement there, and the package would stop reading the old one, which stays in the struct unused. No shell, no extra read for threads that never change, and nothing to migrate. The costs:
+  - The old field's bytes stay in every thread for good.
+  - A reader has to know which fields have been replaced, so 6.3 and the registry would list them.
+  - A change to many fields at once becomes many replacements.
+- **Do nothing, and publish a new package if a field ever has to change.** Threads made under the old package stay with it, as after any fresh publish (6.1). That's acceptable before launch and costly after it.
+
+The shell is worth its cost only if we expect to change or remove `Thread` fields after the freeze more than once or twice. If not, the first alternative does the job.
 
 ## Spec changes
 
