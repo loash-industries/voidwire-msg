@@ -1,6 +1,6 @@
 # Demo dapp
 
-A forum-style React app built on the TypeScript SDK ([`sdk/ts`](../../sdk/ts)). It's the quickest way to see Quilt Relay working, and a reference for wiring the SDK into a real UI.
+A forum-style React app built on the TypeScript SDK ([`sdk/ts`](../../sdk/ts)). It's the quickest way to see Voidwire Msg working, and a reference for wiring the SDK into a real UI.
 
 It holds two burner wallets, **Burner A** and **Burner B**, behind an account switcher in the top-right corner. Both stay signed in and subscribed, so when one posts, the other's unread count goes up live.
 
@@ -80,7 +80,7 @@ Dev mode takes addresses only. A community's access type is fixed when it's crea
 ```sh
 npm run dapp:build          # examples/dapp/dist, dev mode against http://localhost:8080
 npm run dapp:build:test     # the same, against https://msg.voidwire.xyz
-npm run preview -w @quilt-relay/dapp   # serve dist on http://localhost:4173
+npm run preview -w @voidwire/msg-dapp   # serve dist on http://localhost:4173
 ```
 
 The test build reads its gateway URL from `examples/dapp/.env.test`. `VITE_*` values are compiled into the public bundle, so never put a secret in them.

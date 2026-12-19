@@ -133,7 +133,7 @@ export class GatewayHttp {
         const res = await this.#request('GET', '/v1/info');
         if (!res.ok) throw await GatewayHttp.errorFrom(res);
         const info = (await res.json()) as GatewayInfo;
-        if (info.protocol !== INFO_PROTOCOL) throw new Error(`${this.baseUrl} is not a Quilt Relay gateway`);
+        if (info.protocol !== INFO_PROTOCOL) throw new Error(`${this.baseUrl} is not a Voidwire Msg gateway`);
         return info;
       })();
       this.#info.catch(() => (this.#info = undefined));

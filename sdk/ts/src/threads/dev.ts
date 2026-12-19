@@ -35,7 +35,7 @@ type DevThreadRecord = {
   createdAtMs: number;
 };
 
-const PREFIX = 'quilt-relay/dev/';
+const PREFIX = 'voidwire-msg/dev/';
 
 const isCurrent = (periods?: MemberPeriod[]) => !!periods?.length && periods[periods.length - 1].removedAtMs === undefined;
 const closePeriod = (periods: MemberPeriod[] | undefined, now: number) => {

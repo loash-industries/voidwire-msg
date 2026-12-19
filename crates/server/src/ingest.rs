@@ -10,15 +10,15 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use quilt_protocol::encoding::{b64url, from_b64url, hex0x};
-use quilt_protocol::hash::{blake2b256, chunk_digest};
-use quilt_protocol::names::{is_valid_name, known};
-use quilt_protocol::record::{decode_record, message_record, Body};
-use quilt_protocol::{
-    subjects, Address, Digest, EnvelopeBytes, EnvelopeError, MsgId, Position, StoredMessage,
-};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use voidwire_msg_protocol::encoding::{b64url, from_b64url, hex0x};
+use voidwire_msg_protocol::hash::{blake2b256, chunk_digest};
+use voidwire_msg_protocol::names::{is_valid_name, known};
+use voidwire_msg_protocol::record::{decode_record, message_record, Body};
+use voidwire_msg_protocol::{
+    subjects, Address, Digest, EnvelopeBytes, EnvelopeError, MsgId, Position, StoredMessage,
+};
 
 /// `ous` from v0.4 is gone (v0.5): unknown fields are ignored.
 #[derive(Deserialize)]
@@ -113,7 +113,7 @@ fn split_body<'a>(headers: &HeaderMap, body: &'a [u8]) -> ApiResult<(&'a [u8], V
 }
 
 /// Step 1: what this gateway accepts (spec 5.2).
-fn check_header(e: &quilt_protocol::Envelope) -> ApiResult<()> {
+fn check_header(e: &voidwire_msg_protocol::Envelope) -> ApiResult<()> {
     let name = |what: &str, s: &str| -> ApiResult<()> {
         if is_valid_name(s) {
             Ok(())
@@ -223,15 +223,15 @@ fn duplicate(msg_id: &MsgId, sender: &Address, x: Existing) -> ApiError {
 /// to catch up, rather than sending its client to rotate again.
 async fn check_thread(
     app: &AppState,
-    env: &quilt_protocol::Envelope,
+    env: &voidwire_msg_protocol::Envelope,
     now: u64,
 ) -> ApiResult<(u32, Vec<Digest>)> {
     if app.cfg.unanchored() {
         return Ok((
             0,
             vec![
-                quilt_protocol::hash::thread_tag(&env.thread_id),
-                quilt_protocol::hash::address_tag(&env.sender),
+                voidwire_msg_protocol::hash::thread_tag(&env.thread_id),
+                voidwire_msg_protocol::hash::address_tag(&env.sender),
             ],
         ));
     }
@@ -270,7 +270,7 @@ async fn check_thread(
 async fn thread_outcome(
     app: &AppState,
     view: Option<&ThreadView>,
-    env: &quilt_protocol::Envelope,
+    env: &voidwire_msg_protocol::Envelope,
     now: u64,
     fresh: bool,
 ) -> ApiResult<()> {
@@ -338,7 +338,8 @@ async fn check_key(
             .await
             .map_err(ApiError::upstream)
     };
-    let usable = |k: Option<quilt_chain::objects::KeyVersion>| k.is_some_and(|k| k.has_key());
+    let usable =
+        |k: Option<voidwire_msg_chain::objects::KeyVersion>| k.is_some_and(|k| k.has_key());
     if kv == latest {
         if usable(get(latest).await?) {
             return Ok(());

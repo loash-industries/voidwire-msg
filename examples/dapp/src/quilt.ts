@@ -7,10 +7,10 @@ import {
   fromDeployment,
   keypairExecutor,
   keypairWallet,
-  QuiltRelayClient,
+  VoidwireMsgClient,
   suiThreads,
   type ZstdCodec,
-} from '@quilt-relay/sdk';
+} from '@voidwire/msg-sdk';
 import { sui } from './accounts.ts';
 import { type Mode, testnetDeployment, WALRUS_TESTNET_AGGREGATOR } from './config.ts';
 
@@ -29,14 +29,14 @@ const zstd: ZstdCodec = { compress: async (d) => ((await wasmReady) ? compress(d
 /** Dev-mode thread registry, shared by every burner in this browser (simulated access control). */
 export const devRegistry = new DevThreadRegistry(localStorage);
 
-export function makeClient(kp: Ed25519Keypair, mode: Mode, gatewayUrl: string): QuiltRelayClient {
+export function makeClient(kp: Ed25519Keypair, mode: Mode, gatewayUrl: string): VoidwireMsgClient {
   const wallet = keypairWallet(kp);
   if (mode === 'dev') {
-    return new QuiltRelayClient({ wallet, gatewayUrl, threads: devRegistry.forUser(kp.toSuiAddress()), zstd, auth: { type: 'session' } });
+    return new VoidwireMsgClient({ wallet, gatewayUrl, threads: devRegistry.forUser(kp.toSuiAddress()), zstd, auth: { type: 'session' } });
   }
   const dep = testnetDeployment;
   if (!dep) throw new Error('testnet mode needs deploy/testnet/deployment.json');
-  return new QuiltRelayClient({
+  return new VoidwireMsgClient({
     wallet,
     gatewayUrl,
     zstd,

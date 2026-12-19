@@ -2,7 +2,7 @@
 # crates/server/compose.testnet.yml and served at http://localhost:8082.
 #
 # Package, GatewayCap, Walrus package and GraphQL URL come from
-# deploy/testnet/deployment.json ($QUILT_RELAY_DEPLOYMENT=/deploy/deployment.json),
+# deploy/testnet/deployment.json ($VOIDWIRE_MSG_DEPLOYMENT=/deploy/deployment.json),
 # and the sealer key from deploy/testnet/sealer.key. Quilts go to Walrus
 # testnet through the public publisher, which pays for storage. The sealer
 # pays gas for announcements, so keep a little testnet SUI on it.

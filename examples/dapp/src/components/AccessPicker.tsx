@@ -2,7 +2,7 @@
 // are checked live on chain (a `members-ou` thread, spec 6.1). Search finds both by
 // partial name through voidwire.xyz. A pasted 0x ID can be added as either.
 
-import { normalizeId, type OuCheck } from '@quilt-relay/sdk';
+import { normalizeId, type OuCheck } from '@voidwire/msg-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Mode } from '../config.ts';
 import type { Account } from '../useAccount.ts';

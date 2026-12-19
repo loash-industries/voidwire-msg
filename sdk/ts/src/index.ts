@@ -1,7 +1,7 @@
-// @quilt-relay/sdk: TypeScript client for Quilt Relay (spec/quilt-relay-spec.md, Draft v0.5).
+// @voidwire/msg-sdk: TypeScript client for Voidwire Msg (spec/voidwire-msg-spec.md, Draft v0.5).
 
-export { QuiltRelayClient, NoGatewayUrlError, SessionExpiredError, BundleTooLargeError, GatewayProofError } from './client.ts';
-export type { QuiltRelayClientOptions, SendInput, SendResult, SubscribeHandlers, WalrusItem } from './client.ts';
+export { VoidwireMsgClient, NoGatewayUrlError, SessionExpiredError, BundleTooLargeError, GatewayProofError } from './client.ts';
+export type { VoidwireMsgClientOptions, SendInput, SendResult, SubscribeHandlers, WalrusItem } from './client.ts';
 export { walrusItems } from './client.ts';
 
 export {

@@ -1,10 +1,10 @@
 //! TOML configuration (spec 7.9), with environment overrides for secrets
 //! and for values a deployment file provides.
 
-use quilt_protocol::encoding::{hex0x, parse_address};
-use quilt_protocol::Address;
 use serde::Deserialize;
 use std::time::Duration;
+use voidwire_msg_protocol::encoding::{hex0x, parse_address};
+use voidwire_msg_protocol::Address;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,7 +93,7 @@ impl Default for Limits {
 pub struct SuiConfig {
     pub graphql_url: String,
     /// File holding the sealer key (suiprivkey, base64 or hex). The
-    /// QUILT_RELAY_SEALER_KEY environment variable takes precedence.
+    /// VOIDWIRE_MSG_SEALER_KEY environment variable takes precedence.
     pub sealer_key_file: String,
     pub gas_budget: u64,
     /// How long a Thread object read stays fresh in the membership cache.
@@ -110,7 +110,7 @@ pub struct SuiConfig {
 impl Default for SuiConfig {
     fn default() -> Self {
         Self {
-            graphql_url: quilt_chain::graphql::TESTNET_GRAPHQL.into(),
+            graphql_url: voidwire_msg_chain::graphql::TESTNET_GRAPHQL.into(),
             sealer_key_file: String::new(),
             gas_budget: 100_000_000,
             thread_cache: "10s".into(),
@@ -143,8 +143,8 @@ impl Default for WalrusConfig {
     fn default() -> Self {
         Self {
             mode: "publisher".into(),
-            publisher_url: quilt_chain::walrus::TESTNET_PUBLISHER.into(),
-            aggregator_url: quilt_chain::walrus::TESTNET_AGGREGATOR.into(),
+            publisher_url: voidwire_msg_chain::walrus::TESTNET_PUBLISHER.into(),
+            aggregator_url: voidwire_msg_chain::walrus::TESTNET_AGGREGATOR.into(),
             package_id: "0xd84704c17fc870b8764832c535aa6b11f21a95cd6f5bb38a9b07d2cf42220c66".into(),
             system_object_id: "0x6c2547cbbc38025cf3adac45f63cb0a8d12ecf777cdc75a4971612bf97fdf6af"
                 .into(),
@@ -163,7 +163,7 @@ pub struct Database {
 impl Default for Database {
     fn default() -> Self {
         Self {
-            url: "postgres://quilt:quilt@localhost:5432/quilt_relay".into(),
+            url: "postgres://voidwire:voidwire@localhost:5432/voidwire_msg".into(),
             pool_size: 16,
         }
     }
@@ -329,7 +329,7 @@ pub fn load_opts(path: &str, require_gateway: bool) -> Result<Settings, String> 
     let text = std::fs::read_to_string(path).map_err(|e| format!("reading {path}: {e}"))?;
     let mut raw: Config = basic_toml::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
 
-    if let Ok(p) = std::env::var("QUILT_RELAY_DEPLOYMENT") {
+    if let Ok(p) = std::env::var("VOIDWIRE_MSG_DEPLOYMENT") {
         if !p.is_empty() {
             let d: Deployment = serde_json::from_str(
                 &std::fs::read_to_string(&p).map_err(|e| format!("reading {p}: {e}"))?,
@@ -346,7 +346,7 @@ pub fn load_opts(path: &str, require_gateway: bool) -> Result<Settings, String> 
                 &mut raw.gateway.gateway_id,
                 d.gateway_cap_id.unwrap_or_default(),
             );
-            if !d.graphql_url.is_empty() && std::env::var_os("QUILT_RELAY_GRAPHQL_URL").is_none() {
+            if !d.graphql_url.is_empty() && std::env::var_os("VOIDWIRE_MSG_GRAPHQL_URL").is_none() {
                 raw.sui.graphql_url = d.graphql_url;
             }
             if !d.walrus_package_id.is_empty() {
@@ -358,22 +358,22 @@ pub fn load_opts(path: &str, require_gateway: bool) -> Result<Settings, String> 
             fill(&mut raw.sui.armature_package_id, d.armature_package_id);
         }
     }
-    if let Ok(v) = std::env::var("QUILT_RELAY_GATEWAY_ID") {
+    if let Ok(v) = std::env::var("VOIDWIRE_MSG_GATEWAY_ID") {
         if !v.is_empty() {
             raw.gateway.gateway_id = v;
         }
     }
-    if let Ok(v) = std::env::var("QUILT_RELAY_GRAPHQL_URL") {
+    if let Ok(v) = std::env::var("VOIDWIRE_MSG_GRAPHQL_URL") {
         if !v.is_empty() {
             raw.sui.graphql_url = v;
         }
     }
-    if let Ok(v) = std::env::var("QUILT_RELAY_PUBLIC_URL") {
+    if let Ok(v) = std::env::var("VOIDWIRE_MSG_PUBLIC_URL") {
         if !v.is_empty() {
             raw.http.public_url = v;
         }
     }
-    if let Ok(v) = std::env::var("QUILT_RELAY_CORS_ORIGINS") {
+    if let Ok(v) = std::env::var("VOIDWIRE_MSG_CORS_ORIGINS") {
         if !v.is_empty() {
             raw.http.cors_origins = v
                 .split(',')
@@ -405,7 +405,7 @@ pub fn load_opts(path: &str, require_gateway: bool) -> Result<Settings, String> 
     };
     let gateway_id = addr("gateway.gateway_id", &raw.gateway.gateway_id)?;
     if require_gateway && gateway_id == [0; 32] {
-        return Err("gateway.gateway_id is required: mint a cap with `quilt-relay mint-cap`, or set any ID with [dev] unanchored = true".into());
+        return Err("gateway.gateway_id is required: mint a cap with `voidwire-msg mint-cap`, or set any ID with [dev] unanchored = true".into());
     }
     if !raw.dev.unanchored && package_id == [0; 32] {
         return Err("gateway.package_id is required unless [dev] unanchored = true".into());
@@ -426,7 +426,7 @@ pub fn load_opts(path: &str, require_gateway: bool) -> Result<Settings, String> 
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| raw.database.url.clone());
-    let sealer_key = match std::env::var("QUILT_RELAY_SEALER_KEY")
+    let sealer_key = match std::env::var("VOIDWIRE_MSG_SEALER_KEY")
         .ok()
         .filter(|s| !s.trim().is_empty())
     {

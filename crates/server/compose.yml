@@ -10,15 +10,15 @@ services:
   relay-postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_USER: quilt
-      POSTGRES_PASSWORD: quilt
-      POSTGRES_DB: quilt_relay
+      POSTGRES_USER: voidwire
+      POSTGRES_PASSWORD: voidwire
+      POSTGRES_DB: voidwire_msg
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
       - relay-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U quilt -d quilt_relay"]
+      test: ["CMD-SHELL", "pg_isready -U voidwire -d voidwire_msg"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -27,10 +27,10 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
-    image: quilt-relay:dev
+    image: voidwire-msg:dev
     environment:
-      DATABASE_URL: postgres://quilt:quilt@relay-postgres:5432/quilt_relay
-      QUILT_RELAY_CONFIG: /etc/quilt-relay/dev.toml
+      DATABASE_URL: postgres://voidwire:voidwire@relay-postgres:5432/voidwire_msg
+      VOIDWIRE_MSG_CONFIG: /etc/voidwire-msg/dev.toml
       RUST_LOG: ${RUST_LOG:-info}
       LOG_PRETTY_PRINT: "true"
     ports:

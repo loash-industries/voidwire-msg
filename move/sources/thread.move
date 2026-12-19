@@ -16,10 +16,10 @@
 /// `thread_id ‖ u32_le(key_version)`. It reads the header bytes itself rather
 /// than calling Seal's `parse_encrypted_object`, which accepts only the
 /// Hmac256Ctr DEM, so a key encrypted with either DEM is accepted.
-module quilt_relay::thread;
+module voidwire_msg::thread;
 
 use armature::ou::OU;
-use quilt_relay::version;
+use voidwire_msg::version;
 use std::string::String;
 use std::type_name;
 use sui::bcs;

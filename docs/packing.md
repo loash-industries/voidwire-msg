@@ -1,6 +1,6 @@
 # How messages are packed into quilts
 
-This walks a message from the sender's device, through its thread's home gateway, to a sealed quilt on Walrus. Section numbers point at [the spec](../spec/quilt-relay-spec.md). The worked example in [`examples/`](../examples) builds a real quilt this way.
+This walks a message from the sender's device, through its thread's home gateway, to a sealed quilt on Walrus. Section numbers point at [the spec](../spec/voidwire-msg-spec.md). The worked example in [`examples/`](../examples) builds a real quilt this way.
 
 ## From the client to a sealed quilt
 
@@ -79,8 +79,8 @@ The example quilt has six messages from two threads, one attachment in two chunk
 | Columns | Patch | Record type | What it is |
 |---|---|---|---|
 | 0 | (quilt index) | | Patch names and column ranges, written by Walrus |
-| 1 to 7 | `mrt13zeo4QvkRVjOEFjyUJA.0` | `chunk` | `route.png` chunk 0, for ops 0.19 |
-| 8 to 10 | `mrt13zeo4QvkRVjOEFjyUJA.1` | `chunk` | `route.png` chunk 1 |
+| 1 to 7 | `mx4s59Vx0KqCT5DmJUKbNUA.0` | `chunk` | `route.png` chunk 0, for ops 0.19 |
+| 8 to 10 | `mx4s59Vx0KqCT5DmJUKbNUA.1` | `chunk` | `route.png` chunk 1 |
 | 11 to 16 | `p0` | `pack` | All six messages, in the order they were accepted (below) |
 | 17 | `quilt.dir.0` | `dir` | Where each thread last appeared, as of quilt 41. This gateway uses one bucket |
 | 18 | `quilt.meta` | `meta` | Chain links, thread entries with each message's slot, and the filter |

@@ -1,7 +1,7 @@
 # Localnet stand-in for the Walrus `walrus` package.
 #
 # Real Walrus can't certify a blob on a localnet without a storage committee,
-# so on localnet `quilt_relay` links against this package instead (see the
+# so on localnet `voidwire_msg` links against this package instead (see the
 # `localnet` dep-replacement in ../../Move.toml). Module, type and accessor
 # names match walrus::blob, and `Blob` and `Storage` have the same field
 # layout, so BCS decoders work against both.

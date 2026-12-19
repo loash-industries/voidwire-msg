@@ -5,7 +5,7 @@ name: SDK
 # pinned by commit SHA.
 #
 # No secrets: pull-request runs get a read-only token and nothing else.
-# There is no release job yet: @quilt-relay/sdk is still "private" and has no
+# There is no release job yet: @voidwire/msg-sdk is still "private" and has no
 # npm trusted publisher. When it does, add a `release` job calling
 # js-semantic-release.yml with npm_trusted_publishing and
 # npm_staged_publishing, as in loash-industries/keyspace's publish.yml.

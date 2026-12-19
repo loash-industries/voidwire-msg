@@ -1,4 +1,4 @@
-//! Quilt Relay protocol, spec section 5 (Draft v0.4): BCS types, records,
+//! Voidwire Msg protocol, spec section 5 (Draft v0.4): BCS types, records,
 //! digests and domain separators, delegation texts, the Bloom filter and the
 //! quilt column planner. No I/O and no async, so the gateway, the conformance
 //! suite and test-vector generation can all share it.
@@ -23,11 +23,11 @@ pub const REQUEST_AUTH_VERSION: u16 = 1;
 /// `Delegation` and `SealDelegation` version.
 pub const DELEGATION_VERSION: u16 = 1;
 /// The frozen `/v1/info` protocol field.
-pub const PROTOCOL_NAME: &str = "quilt-relay";
+pub const PROTOCOL_NAME: &str = "voidwire-msg";
 /// The frozen WebSocket subprotocol.
-pub const WS_SUBPROTOCOL: &str = "quilt-relay.v1";
+pub const WS_SUBPROTOCOL: &str = "voidwire-msg.v1";
 /// The frozen feed subject prefix.
-pub const FEED_PREFIX: &str = "quilt-relay.v1";
+pub const FEED_PREFIX: &str = "voidwire-msg.v1";
 
 /// Feed subjects in NATS subject syntax (spec 7.2).
 pub mod subjects {
@@ -69,12 +69,12 @@ pub mod subjects {
     #[cfg(test)]
     #[test]
     fn subject_matching() {
-        let s = "quilt-relay.v1.0xab.thread.0xcd.msg";
-        assert!(matches("quilt-relay.v1.0xab.>", s));
-        assert!(matches("quilt-relay.v1.*.thread.0xcd.>", s));
-        assert!(!matches("quilt-relay.v1.*.thread.0xce.>", s));
-        assert!(!matches("quilt-relay.v1.0xab", s));
-        assert!(!matches("quilt-relay.v1.0xab.thread.0xcd.msg.>", s));
+        let s = "voidwire-msg.v1.0xab.thread.0xcd.msg";
+        assert!(matches("voidwire-msg.v1.0xab.>", s));
+        assert!(matches("voidwire-msg.v1.*.thread.0xcd.>", s));
+        assert!(!matches("voidwire-msg.v1.*.thread.0xce.>", s));
+        assert!(!matches("voidwire-msg.v1.0xab", s));
+        assert!(!matches("voidwire-msg.v1.0xab.thread.0xcd.msg.>", s));
         assert!(matches(s, s));
     }
 }

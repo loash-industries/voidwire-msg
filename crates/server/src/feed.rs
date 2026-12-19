@@ -13,14 +13,14 @@ use crate::error::ws_error;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::response::Response;
-use quilt_protocol::subjects::matches;
-use quilt_protocol::{Address, WS_SUBPROTOCOL};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, Notify};
 use tokio_postgres::Transaction;
+use voidwire_msg_protocol::subjects::matches;
+use voidwire_msg_protocol::{Address, WS_SUBPROTOCOL};
 
 #[derive(Debug)]
 pub struct FeedItem {

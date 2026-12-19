@@ -1,5 +1,5 @@
 {
-  "name": "quilt-relay-examples",
+  "name": "voidwire-msg-examples",
   "version": "1.0.0",
   "scripts": {
     "generate": "node --experimental-strip-types --no-warnings generate.ts",

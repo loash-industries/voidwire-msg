@@ -63,7 +63,7 @@ export class Outbox {
 
   constructor(opts: { store?: KeyValueStore; key?: string } = {}) {
     this.#store = opts.store;
-    this.#key = opts.key ?? 'quilt-relay/outbox';
+    this.#key = opts.key ?? 'voidwire-msg/outbox';
     const raw = this.#store?.getItem(this.#key);
     if (raw) for (const e of JSON.parse(raw) as OutboxEntry[]) this.#entries.set(e.msgId, e);
   }

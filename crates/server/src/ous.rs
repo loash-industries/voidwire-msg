@@ -4,13 +4,13 @@
 //! A board answer is kept while the OU's `roster_version` stays the same,
 //! since every board change advances it.
 
-use quilt_chain::graphql::Sui;
-use quilt_chain::ou::{is_board_member, read_ou, Ou};
-use quilt_chain::Error;
-use quilt_protocol::Address;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use voidwire_msg_chain::graphql::Sui;
+use voidwire_msg_chain::ou::{is_board_member, read_ou, Ou};
+use voidwire_msg_chain::Error;
+use voidwire_msg_protocol::Address;
 
 /// A read of an OU, and when it was made. `None`: no object with that ID.
 type Cached = (Instant, Option<Arc<Ou>>);

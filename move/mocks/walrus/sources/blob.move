@@ -1,7 +1,7 @@
 /// Localnet mock of walrus::blob.
 ///
 /// The struct layout and the read accessors match the real module, so
-/// `quilt_relay::gateway::announce` compiles and behaves the same against
+/// `voidwire_msg::gateway::announce` compiles and behaves the same against
 /// either. The constructors below don't exist in real Walrus: a gateway's
 /// `local` storage mode calls `new_certified` where it would otherwise
 /// register, upload and certify.

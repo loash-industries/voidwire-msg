@@ -22,7 +22,7 @@ use_environment = "localnet"
 manifest_digest = "EAE83E4C2C7D5B4EF605145EE3703A5AF265593E686986BA5E58EE3F5D5E884F"
 deps = { std = "MoveStdlib", sui = "Sui" }
 
-[pinned.localnet.quilt_relay]
+[pinned.localnet.voidwire_msg]
 source = { root = true }
 use_environment = "localnet"
 manifest_digest = "E1B78405130B0917B9AABA5FD8E5475432C75DB276511B8F754E32502C0DAE46"
@@ -70,7 +70,7 @@ use_environment = "testnet"
 manifest_digest = "5745706258F61D6CE210904B3E6AE87A73CE9D31A6F93BE4718C442529332A87"
 deps = { std = "MoveStdlib", sui = "Sui" }
 
-[pinned.testnet.quilt_relay]
+[pinned.testnet.voidwire_msg]
 source = { root = true }
 use_environment = "testnet"
 manifest_digest = "B80911C4B865A48B5B39B89AA842BB174CDBEC78740BBB9DA31C9B773F056CED"

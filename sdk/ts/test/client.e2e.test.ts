@@ -8,7 +8,7 @@ import { keypairWallet } from '../src/auth.ts';
 import { fromB64url, normalizeId, toB64url } from '../src/bytes.ts';
 import { encodeTextContent } from '../src/content.ts';
 import { newMsgId, sealEnvelope } from '../src/envelope.ts';
-import { QuiltRelayClient, walrusItems } from '../src/client.ts';
+import { VoidwireMsgClient, walrusItems } from '../src/client.ts';
 import { GatewayError, GatewayHttp } from '../src/gateway/http.ts';
 import type { QuiltMessage } from '../src/read.ts';
 import { DevThreadRegistry } from '../src/threads/dev.ts';
@@ -16,7 +16,7 @@ import { DevThreadRegistry } from '../src/threads/dev.ts';
 let gw: Awaited<ReturnType<typeof startMockGateway>>;
 const registry = new DevThreadRegistry();
 const mk = (kp = Ed25519Keypair.generate()) =>
-  new QuiltRelayClient({ wallet: keypairWallet(kp), gatewayUrl: gw.url, threads: registry.forUser(kp.toSuiAddress()) });
+  new VoidwireMsgClient({ wallet: keypairWallet(kp), gatewayUrl: gw.url, threads: registry.forUser(kp.toSuiAddress()) });
 
 function waitFor<T>(arr: T[], pred: (x: T) => boolean, label = '', ms = 3000): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -31,9 +31,9 @@ function waitFor<T>(arr: T[], pred: (x: T) => boolean, label = '', ms = 3000): P
   });
 }
 
-// QUILT_GATEWAY_URL runs this suite against a real gateway in unanchored dev mode
+// VOIDWIRE_MSG_GATEWAY_URL runs this suite against a real gateway in unanchored dev mode
 // (for example the Rust server on :8080) instead of the SDK's mock.
-const EXTERNAL = process.env.QUILT_GATEWAY_URL;
+const EXTERNAL = process.env.VOIDWIRE_MSG_GATEWAY_URL;
 const SEAL_WAIT_MS = EXTERNAL ? 150_000 : 3000;
 
 beforeAll(async () => {
@@ -108,7 +108,7 @@ describe(`client against ${EXTERNAL ?? 'the mock gateway'}`, () => {
       return fetch(input, init);
     };
     const kp = Ed25519Keypair.generate();
-    const alice = new QuiltRelayClient({ wallet: keypairWallet(kp), gatewayUrl: gw.url, aggregatorUrl: gw.url, fetch: noGatewayChunks, threads: registry.forUser(kp.toSuiAddress()) });
+    const alice = new VoidwireMsgClient({ wallet: keypairWallet(kp), gatewayUrl: gw.url, aggregatorUrl: gw.url, fetch: noGatewayChunks, threads: registry.forUser(kp.toSuiAddress()) });
     await alice.connect();
     const thread = await alice.threads.create({ members: [alice.address], label: 'packed' });
     const items: any[] = [];
@@ -158,7 +158,7 @@ describe(`client against ${EXTERNAL ?? 'the mock gateway'}`, () => {
       return fetch(input, init);
     };
     const kp = Ed25519Keypair.generate();
-    const c = new QuiltRelayClient({ wallet: keypairWallet(kp), gatewayUrl: gw.url, fetch: flaky, threads: registry.forUser(kp.toSuiAddress()) });
+    const c = new VoidwireMsgClient({ wallet: keypairWallet(kp), gatewayUrl: gw.url, fetch: flaky, threads: registry.forUser(kp.toSuiAddress()) });
     await c.connect();
     const thread = await c.threads.create({ members: [c.address], label: 'limits' });
 

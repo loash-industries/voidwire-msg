@@ -5,10 +5,12 @@
 use crate::http::Http;
 use crate::tx::ObjectRef;
 use crate::Error;
-use quilt_protocol::encoding::{b64std, digest_from_base58, from_b64std, hex0x, parse_address};
-use quilt_protocol::Address;
 use serde_json::{json, Value};
 use std::time::Duration;
+use voidwire_msg_protocol::encoding::{
+    b64std, digest_from_base58, from_b64std, hex0x, parse_address,
+};
+use voidwire_msg_protocol::Address;
 
 pub const TESTNET_GRAPHQL: &str = "https://graphql.testnet.sui.io/graphql";
 /// `Coin<SUI>`.
@@ -538,7 +540,7 @@ mod tests {
     use super::*;
     use crate::keys::{Ed25519Signer, Signer};
 
-    /// Hits the public testnet endpoint: `cargo test -p quilt-chain -- --ignored`.
+    /// Hits the public testnet endpoint: `cargo test -p voidwire-msg-chain -- --ignored`.
     #[tokio::test]
     #[ignore]
     async fn testnet_walrus_state() {
@@ -556,7 +558,7 @@ mod tests {
     async fn testnet_verify_signature() {
         let sui = Sui::new(TESTNET_GRAPHQL);
         let key = Ed25519Signer::from_seed([7; 32]);
-        let msg = b"Quilt Relay session\nVersion: 1";
+        let msg = b"Voidwire Msg session\nVersion: 1";
         let sig = key.sign_personal_message(msg);
         assert!(
             sui.verify_personal_message(msg, &sig, &key.address())

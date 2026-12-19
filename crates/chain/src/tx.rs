@@ -1,9 +1,9 @@
 //! Sui programmable transactions, encoded as `TransactionData::V1` BCS by
 //! hand. These are Sui's own enums (Sui types are BCS enums), unlike the
-//! Quilt Relay formats, which never use them.
+//! Voidwire Msg formats, which never use them.
 
-use quilt_protocol::bcs::{Bcs, Writer};
-use quilt_protocol::Address;
+use voidwire_msg_protocol::bcs::{Bcs, Writer};
+use voidwire_msg_protocol::Address;
 
 /// `(object ID, version, digest)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,7 +272,7 @@ fn encode_command(c: &Command, w: &mut Writer) {
 /// hashes the type name and the bytes. Known before execution, so a caller
 /// can save it first and find the transaction after a crash.
 pub fn transaction_digest(tx_bcs: &[u8]) -> String {
-    quilt_protocol::encoding::base58(&quilt_protocol::hash::blake2b256(&[
+    voidwire_msg_protocol::encoding::base58(&voidwire_msg_protocol::hash::blake2b256(&[
         b"TransactionData::",
         tx_bcs,
     ]))
@@ -406,7 +406,7 @@ mod tests {
     #[test]
     fn matches_mysten_sui_bcs() {
         assert_eq!(
-            quilt_protocol::encoding::hex(&sample().to_bcs()),
+            voidwire_msg_protocol::encoding::hex(&sample().to_bcs()),
             SAMPLE_HEX.concat()
         );
     }

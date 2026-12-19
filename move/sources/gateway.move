@@ -4,9 +4,9 @@
 /// themselves, with no permission or registry, and the cap's object ID is the
 /// gateway's ID everywhere in the protocol. The cap holds the head of the
 /// gateway's quilt chain, and announcing a quilt requires it.
-module quilt_relay::gateway;
+module voidwire_msg::gateway;
 
-use quilt_relay::version;
+use voidwire_msg::version;
 use std::string::String;
 use sui::clock::Clock;
 use sui::event;

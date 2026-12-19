@@ -1,15 +1,15 @@
-//! The Quilt Relay gateway (spec 7).
+//! The Voidwire Msg gateway (spec 7).
 //!
 //! ```text
-//! quilt-relay serve    [--config FILE]   run the gateway
-//! quilt-relay migrate  [--config FILE]   apply database migrations and exit
-//! quilt-relay keygen                     print a new Ed25519 sealer key and its address
-//! quilt-relay mint-cap [--config FILE]   mint a GatewayCap with the sealer key
-//! quilt-relay info     [--config FILE]   show the sealer address, balance and cap
-//! quilt-relay healthcheck                GET /health on $QUILT_RELAY_HEALTH_ADDR (127.0.0.1:$PORT, or :8080)
+//! voidwire-msg serve    [--config FILE]   run the gateway
+//! voidwire-msg migrate  [--config FILE]   apply database migrations and exit
+//! voidwire-msg keygen                     print a new Ed25519 sealer key and its address
+//! voidwire-msg mint-cap [--config FILE]   mint a GatewayCap with the sealer key
+//! voidwire-msg info     [--config FILE]   show the sealer address, balance and cap
+//! voidwire-msg healthcheck                GET /health on $VOIDWIRE_MSG_HEALTH_ADDR (127.0.0.1:$PORT, or :8080)
 //! ```
 //!
-//! The config file defaults to $QUILT_RELAY_CONFIG, then config/dev.toml. A
+//! The config file defaults to $VOIDWIRE_MSG_CONFIG, then config/dev.toml. A
 //! `.env` file in the working directory is read first, as in
 //! template-rust-stack-api; see `.env.example`.
 
@@ -32,14 +32,14 @@ mod stream;
 mod threads;
 
 use app::{App, AppState};
-use quilt_chain::gateway::GatewayChain;
-use quilt_chain::keys::{Ed25519Signer, Signer};
-use quilt_protocol::encoding::hex0x;
 use std::sync::Arc;
 use std::time::Duration;
+use voidwire_msg_chain::gateway::GatewayChain;
+use voidwire_msg_chain::keys::{Ed25519Signer, Signer};
+use voidwire_msg_protocol::encoding::hex0x;
 
 const USAGE: &str =
-    "usage: quilt-relay <serve|migrate|keygen|mint-cap|info|healthcheck> [--config FILE]";
+    "usage: voidwire-msg <serve|migrate|keygen|mint-cap|info|healthcheck> [--config FILE]";
 
 fn config_path(args: &[String]) -> String {
     let mut it = args.iter();
@@ -52,7 +52,7 @@ fn config_path(args: &[String]) -> String {
             return p.to_string();
         }
     }
-    std::env::var("QUILT_RELAY_CONFIG")
+    std::env::var("VOIDWIRE_MSG_CONFIG")
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "config/dev.toml".into())
@@ -83,7 +83,7 @@ fn main() {
             "keygen" => {
                 let k = Ed25519Signer::generate();
                 println!("address: {}\nprivate key: {}", hex0x(&k.address()), k.to_suiprivkey());
-                eprintln!("Keep the private key secret. Pass it as QUILT_RELAY_SEALER_KEY, or put it in [sui] sealer_key_file.");
+                eprintln!("Keep the private key secret. Pass it as VOIDWIRE_MSG_SEALER_KEY, or put it in [sui] sealer_key_file.");
                 Ok(())
             }
             "mint-cap" => mint_cap(config_path(&args)).await,
@@ -110,7 +110,7 @@ fn healthcheck() -> i32 {
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "8080".into());
     let addr =
-        std::env::var("QUILT_RELAY_HEALTH_ADDR").unwrap_or_else(|_| format!("127.0.0.1:{port}"));
+        std::env::var("VOIDWIRE_MSG_HEALTH_ADDR").unwrap_or_else(|_| format!("127.0.0.1:{port}"));
     let Ok(sock) = addr.parse() else { return 2 };
     let Ok(mut s) = std::net::TcpStream::connect_timeout(&sock, Duration::from_secs(2)) else {
         return 1;
@@ -205,7 +205,7 @@ fn signer_and_sui(
     (
         config::Settings,
         Arc<Ed25519Signer>,
-        quilt_chain::graphql::Sui,
+        voidwire_msg_chain::graphql::Sui,
     ),
     String,
 > {
@@ -214,16 +214,16 @@ fn signer_and_sui(
     let key = cfg
         .sealer_key
         .as_deref()
-        .ok_or("no sealer key: set QUILT_RELAY_SEALER_KEY or [sui] sealer_key_file")?;
+        .ok_or("no sealer key: set VOIDWIRE_MSG_SEALER_KEY or [sui] sealer_key_file")?;
     let signer = Arc::new(Ed25519Signer::parse(key).map_err(|e| format!("sealer key: {e}"))?);
-    let sui = quilt_chain::graphql::Sui::new(cfg.raw.sui.graphql_url.clone());
+    let sui = voidwire_msg_chain::graphql::Sui::new(cfg.raw.sui.graphql_url.clone());
     Ok((cfg, signer, sui))
 }
 
 async fn mint_cap(path: String) -> Result<(), String> {
     let (cfg, signer, sui) = signer_and_sui(&path)?;
     if cfg.package_id == [0; 32] {
-        return Err("gateway.package_id is required to mint (or QUILT_RELAY_DEPLOYMENT)".into());
+        return Err("gateway.package_id is required to mint (or VOIDWIRE_MSG_DEPLOYMENT)".into());
     }
     let address = signer.address();
     let chain = GatewayChain::new(sui, signer, cfg.package_id, cfg.raw.sui.gas_budget);
@@ -262,10 +262,10 @@ async fn info(path: String) -> Result<(), String> {
                 hex0x(&cap.id),
                 cap.quilt_seq,
                 cap.head
-                    .map(|h| quilt_protocol::encoding::b64url(&h))
+                    .map(|h| voidwire_msg_protocol::encoding::b64url(&h))
                     .unwrap_or_else(|| "none".into()),
                 cap.directory
-                    .map(|h| quilt_protocol::encoding::b64url(&h))
+                    .map(|h| voidwire_msg_protocol::encoding::b64url(&h))
                     .unwrap_or_else(|| "none".into()),
             ),
             Err(e) => println!("gateway {}: {e}", hex0x(&cfg.gateway_id)),

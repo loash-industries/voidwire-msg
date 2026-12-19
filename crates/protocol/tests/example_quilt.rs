@@ -3,24 +3,24 @@
 //! the same bytes, and carry valid signatures, chunk digests, thread entries,
 //! filter bits and column plan.
 
-use quilt_protocol::auth::delegation_text;
-use quilt_protocol::bcs::Bcs;
-use quilt_protocol::encoding::{from_hex, parse_address};
-use quilt_protocol::hash::*;
-use quilt_protocol::names::*;
-use quilt_protocol::planner::{pack_and_plan, pack_record_len, plan, slots, Grid};
-use quilt_protocol::record::{self, Body};
-use quilt_protocol::*;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use voidwire_msg_protocol::auth::delegation_text;
+use voidwire_msg_protocol::bcs::Bcs;
+use voidwire_msg_protocol::encoding::{from_hex, parse_address};
+use voidwire_msg_protocol::hash::*;
+use voidwire_msg_protocol::names::*;
+use voidwire_msg_protocol::planner::{pack_and_plan, pack_record_len, plan, slots, Grid};
+use voidwire_msg_protocol::record::{self, Body};
+use voidwire_msg_protocol::*;
 
-const GATEWAY: &str = "0xf05b656bf1b1a6633128830a93b587be95d1fc82b793db6e928ba9a86f39f36e";
-const OPS: &str = "0x01ebb6caa16d0a4f57bb988123a19b73e0119fc2eab15958e0164ed943aa000b";
-const DM: &str = "0xbcb6821ceacfbc87e62039b04395580bd04b5b8d7bcfc1ea19b981abb27690e0";
-const OU_LOASH: &str = "0xf0c8aa047370f2c33a5603af5d5a49ab6f972a2f3eb2b6e9a3ec5010c80d5216";
-const ALICE: &str = "0xd5dd15a2b295ccbb32af468c981e8db96e92e48230c3730cdd5af2fdb2575cba";
-const BOB: &str = "0x58633264639407cc4790c54cf1a1f00f34c417aacc9a411b664dc6d37619bb6e";
-const CAROL: &str = "0xa5433e81ace3c8f02bd840af70d684af4727fb82d9e804c63b20631f2c89b59e";
+const GATEWAY: &str = "0xb36d744b654991de7dc6aa629ca65d8669033090f1dbd1224e855a55726980ba";
+const OPS: &str = "0xf44bec886f3a514ad87f59900a7f58c1027fe4a473fb1fc85072af44bbc9f32a";
+const DM: &str = "0xe61ef8cf4d808ff61b05cf5ca829bc5b5e68c83b372990d79bcac2cab5c5884d";
+const OU_LOASH: &str = "0x7dbb47e9bdddeb7818eccf5191827f3659d98cffefa4de1c3b9127fef116abf6";
+const ALICE: &str = "0xea5747dfb683050db20edd4195b8ff1700659b2095598052dfce306b1d642b9b";
+const BOB: &str = "0x2c54171aed9f9eccc791fbeef4f2387a5ea855bd2553a8f79c654fc4bcbe5189";
+const CAROL: &str = "0xd76387864e05e78dd9cab5aa47e44d0f0d9648edf8696fbdfbdf884ab81344e1";
 
 fn patches() -> BTreeMap<String, Vec<u8>> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/out/quilt-42");
@@ -220,7 +220,7 @@ fn meta_entries_filter_and_plan() {
     let rebuilt = bloom::build(tags, filter.salt, bloom::DEFAULT_K);
     assert_eq!(rebuilt, filter, "Bloom bits match the TypeScript reference");
     assert!(tags.iter().all(|t| bloom::contains(&filter, t)));
-    assert_eq!(filter.bits, from_hex("a4862e143061806985ff4f38f1").unwrap());
+    assert_eq!(filter.bits, from_hex("6fbc0c7d4bc58ae27be614b037").unwrap());
 
     // Column plan, as recorded in quilt-example.json.
     let sizes: Vec<(&str, u64)> = all

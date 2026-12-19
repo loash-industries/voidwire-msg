@@ -8,7 +8,7 @@ use crate::types::{Delegation, SealDelegation};
 /// The readable text a wallet signs for a `session` delegation.
 pub fn delegation_text(d: &Delegation) -> String {
     format!(
-        "Quilt Relay session\nVersion: {}\nAddress: {}\nPackage: {}\nSession key: {}:{}\nExpires: {}",
+        "Voidwire Msg session\nVersion: {}\nAddress: {}\nPackage: {}\nSession key: {}:{}\nExpires: {}",
         d.version,
         hex0x(&d.sender),
         hex0x(&d.package_id),

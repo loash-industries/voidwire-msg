@@ -1,6 +1,6 @@
 # What users see
 
-This page lists the messaging experiences a user has in an app built on Quilt Relay, for conversations tied to their own address and to the Armature OUs they belong to. Each section says what the user does, what they see, and what happens underneath. Numbers in brackets point at sections of the [spec](../spec/quilt-relay-spec.md), Draft v0.5.
+This page lists the messaging experiences a user has in an app built on Voidwire Msg, for conversations tied to their own address and to the Armature OUs they belong to. Each section says what the user does, what they see, and what happens underneath. Numbers in brackets point at sections of the [spec](../spec/voidwire-msg-spec.md), Draft v0.5.
 
 > **Target experience, not current behavior.** This page describes the finished v1. Today, on testnet:
 >
@@ -24,7 +24,7 @@ A user can be in any number of each. OU channels only work for board-governed OU
 
 - The user connects a wallet and approves one signature. It authorizes a Seal session key, which both unlocks conversation keys and signs the user's messages to gateways (5.2, 8.3).
 - After that the app signs every message with the session key, so there's no prompt per message.
-- Seal limits how long that session lasts, currently 30 minutes, so the app asks for one signature again when it runs out. An app that would rather prompt less can use a longer Quilt Relay session of up to 7 days for gateways, at the cost of a separate prompt when it needs a conversation key it hasn't cached.
+- Seal limits how long that session lasts, currently 30 minutes, so the app asks for one signature again when it runs out. An app that would rather prompt less can use a longer Voidwire Msg session of up to 7 days for gateways, at the cost of a separate prompt when it needs a conversation key it hasn't cached.
 - The same session works with every gateway, so a user whose conversations live on different gateways still signs in once.
 - The user never needs SUI or WAL. Each conversation's gateway pays for storage, and a gateway sponsors every transaction the user makes (7.4).
 - When the session runs out, the app asks for a new signature. Gateways turn away anything signed with an expired session.

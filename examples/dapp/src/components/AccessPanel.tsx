@@ -1,7 +1,7 @@
 // Who can read a community: its listed addresses and, on a `members-ou` thread, the
 // orgs whose boards are members (checked live). Admins add and remove both here.
 
-import { attachedOus, type ListedMember, type ThreadInfo } from '@quilt-relay/sdk';
+import { attachedOus, type ListedMember, type ThreadInfo } from '@voidwire/msg-sdk';
 import { useEffect, useState } from 'react';
 import type { Mode } from '../config.ts';
 import type { Account } from '../useAccount.ts';

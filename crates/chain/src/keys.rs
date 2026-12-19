@@ -2,11 +2,13 @@
 //! this is the file and environment signer for development.
 
 use crate::Error;
-use quilt_protocol::encoding::{b64std, bech32, from_b64std, from_bech32, from_hex};
-use quilt_protocol::hash::{personal_message_digest, sui_address, transaction_signing_digest};
-use quilt_protocol::Address;
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{Ed25519KeyPair, KeyPair};
+use voidwire_msg_protocol::encoding::{b64std, bech32, from_b64std, from_bech32, from_hex};
+use voidwire_msg_protocol::hash::{
+    personal_message_digest, sui_address, transaction_signing_digest,
+};
+use voidwire_msg_protocol::Address;
 
 pub const FLAG_ED25519: u8 = 0;
 

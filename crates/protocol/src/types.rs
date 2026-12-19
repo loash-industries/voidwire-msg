@@ -552,7 +552,7 @@ impl RequestAuth {
 // ---------- 7.2 Gateway URL proof ----------
 
 /// A statement by the GatewayCap's owner that `url` serves `gateway`
-/// (spec 7.2). The owner signs `blake2b("quilt-relay/v1/gateway-url" ‖ BCS)`
+/// (spec 7.2). The owner signs `blake2b("voidwire-msg/v1/gateway-url" ‖ BCS)`
 /// as a Sui personal message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UrlProof {

@@ -1,7 +1,7 @@
 // `members-ou` threads against the upgraded package on localnet (spec 6.1),
 // with the Armature mock for OUs and the Seal stub, which dry-runs each
 // seal_approve transaction as the key servers would.
-// Run: QUILT_LOCALNET=1 npx vitest run test/members-ou.localnet.test.ts
+// Run: VOIDWIRE_MSG_LOCALNET=1 npx vitest run test/members-ou.localnet.test.ts
 
 import { readFileSync } from 'node:fs';
 import { requestSuiFromFaucetV2 } from '@mysten/sui/faucet';
@@ -17,7 +17,7 @@ import { FAKE_SEAL_SERVER } from './helpers/seal-stub.ts';
 
 vi.mock('@mysten/seal', async (importOriginal) => (await import('./helpers/seal-stub.ts')).sealStub(importOriginal));
 
-const RUN = !!process.env.QUILT_LOCALNET;
+const RUN = !!process.env.VOIDWIRE_MSG_LOCALNET;
 const dep = (RUN ? JSON.parse(readFileSync(new URL('../../../deploy/localnet/deployment.json', import.meta.url), 'utf8')) : {}) as Deployment & {
   host?: { grpc_url: string; faucet_url: string };
 };

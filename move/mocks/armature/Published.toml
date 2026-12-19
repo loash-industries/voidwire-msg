@@ -1,4 +1,4 @@
-# Where the real Armature package lives, so quilt_relay links to it instead of
+# Where the real Armature package lives, so voidwire_msg links to it instead of
 # publishing this interface. Values from Armature's own Published.toml (its
 # `live` environment, the cycle-8 play server) and checked on testnet on
 # 2026-12-18. Its linkage is 0x1, 0x2 and armature_staking 0xdaadaa80…8ed7.

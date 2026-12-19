@@ -1,4 +1,4 @@
-import type { Deployment } from '@quilt-relay/sdk';
+import type { Deployment } from '@voidwire/msg-sdk';
 
 /**
  * - dev: a gateway in unanchored mode (the Rust relay server's dev mode, or the

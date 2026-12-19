@@ -1,13 +1,13 @@
-# @quilt-relay/sdk
+# @voidwire/msg-sdk
 
-The TypeScript client for Quilt Relay. It handles everything an app needs for encrypted messaging on Sui and Walrus:
+The TypeScript client for Voidwire Msg. It handles everything an app needs for encrypted messaging on Sui and Walrus:
 
 - **Sessions.** One wallet signature signs in for the whole session.
 - **Threads.** Create threads and manage their members and keys.
 - **Sending.** Compression, encryption, signing and attachments, with an outbox that resends anything a gateway hasn't taken.
 - **Reading.** Live messages, history, and reads straight from Walrus, each one verified and decrypted.
 
-It runs in browsers and in Node 22.18+. Section 8 of the [spec](../../spec/quilt-relay-spec.md) describes what a client must do; this SDK is the reference implementation.
+It runs in browsers and in Node 22.18+. Section 8 of the [spec](../../spec/voidwire-msg-spec.md) describes what a client must do; this SDK is the reference implementation.
 
 ## Install
 
@@ -38,12 +38,12 @@ Signing, encryption, compression, the gateway API and streaming are the same in 
 
 ```ts
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
-import { DevThreadRegistry, keypairWallet, QuiltRelayClient } from '@quilt-relay/sdk';
+import { DevThreadRegistry, keypairWallet, VoidwireMsgClient } from '@voidwire/msg-sdk';
 
 const registry = new DevThreadRegistry(); // or new DevThreadRegistry(localStorage)
 
 function clientFor(kp: Ed25519Keypair) {
-  return new QuiltRelayClient({
+  return new VoidwireMsgClient({
     wallet: keypairWallet(kp),
     gatewayUrl: 'https://msg.voidwire.xyz', // or http://localhost:8080
     threads: registry.forUser(kp.toSuiAddress()),
@@ -71,13 +71,13 @@ On testnet, threads are objects of the shared Move package and keys go through S
 
 ```ts
 import { SuiGrpcClient } from '@mysten/sui/grpc';
-import { fromDeployment, keypairExecutor, keypairWallet, QuiltRelayClient, suiThreads } from '@quilt-relay/sdk';
+import { fromDeployment, keypairExecutor, keypairWallet, VoidwireMsgClient, suiThreads } from '@voidwire/msg-sdk';
 import deployment from './deployment.json';
 
 const sui = new SuiGrpcClient({ network: 'testnet', baseUrl: 'https://fullnode.testnet.sui.io:443' });
 const wallet = keypairWallet(kp);
 
-const client = new QuiltRelayClient({
+const client = new VoidwireMsgClient({
   wallet,
   gatewayUrl: 'https://your-testnet-gateway.example',
   aggregatorUrl: 'https://aggregator.walrus-testnet.walrus.space',
@@ -103,7 +103,7 @@ Things to know:
 
 ## API overview
 
-`QuiltRelayClient` groups its methods by area. Every message you receive is a `QuiltMessage`, already verified and decrypted. Its `body` is one of:
+`VoidwireMsgClient` groups its methods by area. Every message you receive is a `QuiltMessage`, already verified and decrypted. Its `body` is one of:
 
 - `text`;
 - `locked`: you aren't a member;
@@ -164,15 +164,15 @@ From the repo root:
 npm install
 npm run sdk:typecheck
 npm run sdk:test                                         # unit tests and e2e against the mock
-QUILT_GATEWAY_URL=http://localhost:8080 npm run sdk:test # e2e against a real unanchored gateway
-QUILT_LOCALNET=1 npm run sdk:test                        # the Sui backend against the localnet package
+VOIDWIRE_MSG_GATEWAY_URL=http://localhost:8080 npm run sdk:test # e2e against a real unanchored gateway
+VOIDWIRE_MSG_LOCALNET=1 npm run sdk:test                        # the Sui backend against the localnet package
 ```
 
 The localnet tests need the local stack running (`docker compose up -d`, see [move/README.md](../../move/README.md#local-stack)).
 
 | Path | Contents |
 |---|---|
-| `src/client.ts` | `QuiltRelayClient` |
+| `src/client.ts` | `VoidwireMsgClient` |
 | `src/threads/` | Thread backends: `dev.ts` and `sui.ts` (Move calls, Seal), with shared types |
 | `src/gateway/` | Gateway HTTP and WebSocket clients, URL proofs |
 | `src/envelope.ts`, `src/record.ts`, `src/content.ts` | Message envelopes, stored records and content encoding |
@@ -181,4 +181,4 @@ The localnet tests need the local stack running (`docker compose up -d`, see [mo
 | `src/attachments.ts`, `src/cipher.ts`, `src/zstd.ts` | Chunking, encryption and compression |
 | `src/filter.ts`, `src/announcements.ts` | Bloom filter tags and `QuiltSealed` events |
 | `dev/mock-gateway.ts` | The mock gateway |
-| `test/` | Vitest suites. `*.localnet.test.ts` run only with `QUILT_LOCALNET=1` |
+| `test/` | Vitest suites. `*.localnet.test.ts` run only with `VOIDWIRE_MSG_LOCALNET=1` |

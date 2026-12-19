@@ -6,11 +6,11 @@ use crate::keys::Signer;
 use crate::objects::{Blob, GatewayCap};
 use crate::tx::{clock, transaction_digest, CallArg, ObjectRef, Ptb, TransactionData, TypeTag};
 use crate::Error;
-use quilt_protocol::bcs::Bcs;
-use quilt_protocol::encoding::hex0x;
-use quilt_protocol::{Address, BlobId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use voidwire_msg_protocol::bcs::Bcs;
+use voidwire_msg_protocol::encoding::hex0x;
+use voidwire_msg_protocol::{Address, BlobId};
 
 /// A pure argument is capped at 16,384 bytes, so the filter goes in as
 /// chunks that `announce` concatenates (spec 5.8).
@@ -364,7 +364,7 @@ mod tests {
 
     #[test]
     fn quilt_sealed_needs_our_package() {
-        let ours = quilt_protocol::encoding::parse_address(
+        let ours = voidwire_msg_protocol::encoding::parse_address(
             "0xbdba43264c66da6a6d99d3f13ec681976baa991b4f3b08dd81808ee45af82602",
         )
         .unwrap();

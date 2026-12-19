@@ -13,11 +13,11 @@
 use crate::graphql::Sui;
 use crate::objects::{is_type, MemberPeriod, Table, Thread};
 use crate::Error;
-use quilt_protocol::bcs::Bcs;
-use quilt_protocol::bcs_struct;
-use quilt_protocol::encoding::{hex0x, parse_address};
-use quilt_protocol::Address;
 use serde_json::Value;
+use voidwire_msg_protocol::bcs::Bcs;
+use voidwire_msg_protocol::bcs_struct;
+use voidwire_msg_protocol::encoding::{hex0x, parse_address};
+use voidwire_msg_protocol::Address;
 
 /// An Armature OU, as far as thread scopes need it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,8 +198,8 @@ pub async fn key_ou_epochs(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quilt_protocol::encoding::b64std;
     use serde_json::json;
+    use voidwire_msg_protocol::encoding::b64std;
 
     const ID: Address = [7; 32];
 
@@ -255,7 +255,7 @@ mod tests {
     }
 
     /// A real org on Armature 0x32b1…, whose `governance` is the enum.
-    /// Hits the public testnet endpoint: `cargo test -p quilt-chain -- --ignored`.
+    /// Hits the public testnet endpoint: `cargo test -p voidwire-msg-chain -- --ignored`.
     #[tokio::test]
     #[ignore]
     async fn testnet_board() {

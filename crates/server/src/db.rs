@@ -1,12 +1,12 @@
 //! Postgres through tokio-postgres, with a small pool: idle clients in a
 //! stack, a semaphore for the limit, reconnect on checkout if a client died.
 
-use quilt_protocol::encoding::hex0x;
-use quilt_protocol::Address;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_postgres::{Client, NoTls};
+use voidwire_msg_protocol::encoding::hex0x;
+use voidwire_msg_protocol::Address;
 
 #[derive(Clone)]
 pub struct Db {
@@ -336,6 +336,6 @@ pub fn describe(e: &tokio_postgres::Error) -> String {
     }
 }
 
-pub fn addr_of(b: &[u8]) -> quilt_protocol::Address {
+pub fn addr_of(b: &[u8]) -> voidwire_msg_protocol::Address {
     b.try_into().unwrap_or([0; 32])
 }

@@ -1,13 +1,13 @@
 # Interface and localnet mock for Armature's `armature` package.
 #
-# `quilt_relay` uses three things from Armature: the `ou::OU` type and the
+# `voidwire_msg` uses three things from Armature: the `ou::OU` type and the
 # `ou::is_governance_member` and `ou::encrypt_epoch` functions. This package
 # declares them with the same signatures and abilities as the real package.
 #
 # - On localnet it is published as is, and its extra `mock_*` functions let
 #   tests make OUs and change their boards.
 # - On testnet, Published.toml points this package at the real Armature
-#   package. Linking only checks the declarations `quilt_relay` uses, and those
+#   package. Linking only checks the declarations `voidwire_msg` uses, and those
 #   match the real ones (checked against 0x32b1f98d…9a32 on testnet). The
 #   `mock_*` functions don't exist there, and nothing outside tests calls them.
 [package]

@@ -1,6 +1,6 @@
 // The forum as one account sees it: communities, feed, post pages.
 
-import { normalizeId } from '@quilt-relay/sdk';
+import { normalizeId } from '@voidwire/msg-sdk';
 import { useEffect, useState } from 'react';
 import type { Mode } from '../config.ts';
 import { communityName } from '../posts.ts';

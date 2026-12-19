@@ -17,12 +17,12 @@ use crate::feed::{send_text, FeedItem, Gauge};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::response::Response;
-use quilt_protocol::encoding::{hex0x, parse_address};
-use quilt_protocol::{Address, Position, WS_SUBPROTOCOL};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::broadcast;
+use voidwire_msg_protocol::encoding::{hex0x, parse_address};
+use voidwire_msg_protocol::{Address, Position, WS_SUBPROTOCOL};
 
 const MAX_THREADS: usize = 1000;
 

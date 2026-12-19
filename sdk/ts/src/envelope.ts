@@ -40,7 +40,7 @@ export type ParsedEnvelope = EnvelopeHeaderValue & {
   aad: Bytes;
   /** Everything but `auth`, exactly as stored: what the sender signed. */
   unsigned: Bytes;
-  /** blake2b("quilt-relay/v1/envelope" ‖ unsigned). */
+  /** blake2b("voidwire-msg/v1/envelope" ‖ unsigned). */
   digest: Bytes;
   bytes: Bytes;
 };

@@ -5,7 +5,7 @@
 // transaction on chain as the session key's address, as a key server does.
 // Everything else — derived IDs, Move calls, layouts, aborts — is real.
 //
-// Opt in with QUILT_LOCALNET=1 once the local stack is up (move/README.md, "Local stack").
+// Opt in with VOIDWIRE_MSG_LOCALNET=1 once the local stack is up (move/README.md, "Local stack").
 
 import { readFileSync } from 'node:fs';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
@@ -24,7 +24,7 @@ const ROGUE_SERVER = '0x00000000000000000000000000000000000000000000000000000000
 
 vi.mock('@mysten/seal', async (importOriginal) => (await import('./helpers/seal-stub.ts')).sealStub(importOriginal));
 
-const RUN = !!process.env.QUILT_LOCALNET;
+const RUN = !!process.env.VOIDWIRE_MSG_LOCALNET;
 const dep = (RUN ? JSON.parse(readFileSync(new URL('../../../deploy/localnet/deployment.json', import.meta.url), 'utf8')) : {}) as Deployment & {
   host?: { grpc_url: string; faucet_url: string };
 };

@@ -3,7 +3,7 @@
 // /voidwire/search and adds the API key (vite.config.ts), so the key never
 // reaches the browser.
 
-import { normalizeId } from '@quilt-relay/sdk';
+import { normalizeId } from '@voidwire/msg-sdk';
 import { useEffect, useState } from 'react';
 
 export type VoidwireCharacter = { object_id: string; address: string; name: string; tribe_id?: number };

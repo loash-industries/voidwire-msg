@@ -14,7 +14,7 @@ import { requestSuiFromFaucetV2 } from '@mysten/sui/faucet';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { keypairWallet } from '../src/auth.ts';
-import { QuiltRelayClient, type WalrusItem, walrusItems } from '../src/client.ts';
+import { VoidwireMsgClient, type WalrusItem, walrusItems } from '../src/client.ts';
 import type { QuiltMessage } from '../src/read.ts';
 import { type Deployment, fromDeployment, keypairExecutor, suiThreads } from '../src/threads/sui.ts';
 import { FAKE_SEAL_SERVER } from './helpers/seal-stub.ts';
@@ -44,7 +44,7 @@ describe.skipIf(!URL_)(`client against the anchored gateway at ${URL_}`, () => {
   const sui = new SuiGrpcClient({ network: 'localnet', baseUrl: dep.host?.grpc_url ?? 'http://localhost:9000' });
   const mk = (kp: Ed25519Keypair) => {
     const wallet = keypairWallet(kp);
-    return new QuiltRelayClient({
+    return new VoidwireMsgClient({
       wallet,
       gatewayUrl: URL_!,
       aggregatorUrl: AGG,
@@ -55,7 +55,7 @@ describe.skipIf(!URL_)(`client against the anchored gateway at ${URL_}`, () => {
     });
   };
   const kps = { alice: Ed25519Keypair.generate(), bob: Ed25519Keypair.generate(), eve: Ed25519Keypair.generate() };
-  let alice: QuiltRelayClient, bob: QuiltRelayClient, eve: QuiltRelayClient;
+  let alice: VoidwireMsgClient, bob: VoidwireMsgClient, eve: VoidwireMsgClient;
 
   beforeAll(async () => {
     for (const kp of Object.values(kps)) await requestSuiFromFaucetV2({ host: dep.host?.faucet_url ?? 'http://localhost:9123', recipient: kp.toSuiAddress() });

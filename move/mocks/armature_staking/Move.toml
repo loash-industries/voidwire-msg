@@ -3,7 +3,7 @@
 # The real Armature package on testnet (0x32b1f98d…9a32, see
 # ../armature/Published.toml) depends on `armature_staking`, so anything that
 # links Armature must list it too, or publishing fails with InvalidLinkage.
-# quilt_relay uses nothing from it: this package only holds its place in the
+# voidwire_msg uses nothing from it: this package only holds its place in the
 # dependency graph.
 #
 # - On testnet, Published.toml points it at the real package.

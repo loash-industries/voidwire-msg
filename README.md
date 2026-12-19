@@ -1,15 +1,15 @@
-# voidwire-msg (Quilt Relay)
+# voidwire-msg (Voidwire Msg)
 
 End-to-end encrypted, batched messaging for Sui apps, stored on Walrus.
 
-This repository holds the Quilt Relay protocol and a working implementation of it:
+This repository holds the Voidwire Msg protocol and a working implementation of it:
 
-- **TypeScript SDK** (`@quilt-relay/sdk`). Apps use it to send and read messages.
-- **Rust gateway** (`quilt-relay`). It accepts messages, serves them live, and stores them on Walrus.
-- **Move package** (`quilt_relay`). It records threads, members, keys and stored quilts on Sui.
+- **TypeScript SDK** (`@voidwire/msg-sdk`). Apps use it to send and read messages.
+- **Rust gateway** (`voidwire-msg`). It accepts messages, serves them live, and stores them on Walrus.
+- **Move package** (`voidwire_msg`). It records threads, members, keys and stored quilts on Sui.
 - **Demo dapp**. A forum-style React app built on the SDK.
 
-"Quilt Relay" is the protocol's working name, so packages, crates and config still use it.
+"Voidwire Msg" is the protocol's working name, so packages, crates and config still use it.
 
 > **Status: pre-release.** The protocol is at Draft v0.5. Everything here runs on Sui testnet and Walrus testnet; nothing is on mainnet. The SDK isn't on npm yet, and APIs may change. The repository has no license yet, so all rights are reserved for now.
 
@@ -78,11 +78,11 @@ docker compose up -d --build    # Sui localnet, publish, gateways on :8080 and :
 
 ```ts
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
-import { DevThreadRegistry, keypairWallet, QuiltRelayClient } from '@quilt-relay/sdk';
+import { DevThreadRegistry, keypairWallet, VoidwireMsgClient } from '@voidwire/msg-sdk';
 
 const registry = new DevThreadRegistry(); // dev-mode threads and keys, in memory
 const kp = Ed25519Keypair.generate();
-const client = new QuiltRelayClient({
+const client = new VoidwireMsgClient({
   wallet: keypairWallet(kp),
   gatewayUrl: 'https://msg.voidwire.xyz',
   threads: registry.forUser(kp.toSuiAddress()),
@@ -105,7 +105,7 @@ console.log(messages.map((m) => m.body));
 | `crates/` | Rust workspace: the gateway binary and its protocol and chain libraries | [crates/README.md](crates/README.md) |
 | `move/` | The shared Move package, its tests, localnet mocks and publish scripts | [move/README.md](move/README.md) |
 | `examples/` | The demo dapp, and a fully worked example quilt with its generator and reader | [examples/README.md](examples/README.md) |
-| `spec/` | The protocol spec (Draft v0.5), the name registry, and a one-pager | [spec/quilt-relay-spec.md](spec/quilt-relay-spec.md) |
+| `spec/` | The protocol spec (Draft v0.5), the name registry, and a one-pager | [spec/voidwire-msg-spec.md](spec/voidwire-msg-spec.md) |
 | `docs/` | Explainers: how quilts are packed, how to index and read them, and what users see | below |
 | `config/` | Gateway config for each run mode | [crates/server/README.md](crates/server/README.md#run-modes) |
 | `deploy/` | Deployment records: package, registry and cap IDs for each network | |
@@ -115,7 +115,7 @@ console.log(messages.map((m) => m.body));
 | Read this | To learn |
 |---|---|
 | [spec/one-pager.md](spec/one-pager.md) | What the protocol is and why, in two minutes |
-| [spec/quilt-relay-spec.md](spec/quilt-relay-spec.md) | The protocol itself. Sections 5, 6, 7.1, 7.2 and 8.2 are normative; follow them and you interoperate with every other gateway and client |
+| [spec/voidwire-msg-spec.md](spec/voidwire-msg-spec.md) | The protocol itself. Sections 5, 6, 7.1, 7.2 and 8.2 are normative; follow them and you interoperate with every other gateway and client |
 | [spec/registry.md](spec/registry.md) | Every name the protocol defines (record types, content kinds, ciphers, error codes) and the frozen identifiers |
 | [docs/packing.md](docs/packing.md) | How messages and attachments are packed into quilts, with diagrams |
 | [docs/consuming.md](docs/consuming.md) | How to build an indexer from Sui events and Walrus patches, and how a client syncs what it can decrypt |
@@ -127,8 +127,8 @@ console.log(messages.map((m) => m.body));
 |---|---|
 | Install JS dependencies (SDK and dapp workspaces) | `npm install` |
 | SDK typecheck and unit tests | `npm run sdk:typecheck && npm run sdk:test` |
-| SDK end-to-end tests against a real gateway | `QUILT_GATEWAY_URL=http://localhost:8080 npm run sdk:test` |
-| SDK tests against the localnet package | `QUILT_LOCALNET=1 npm run sdk:test` (local stack running) |
+| SDK end-to-end tests against a real gateway | `VOIDWIRE_MSG_GATEWAY_URL=http://localhost:8080 npm run sdk:test` |
+| SDK tests against the localnet package | `VOIDWIRE_MSG_LOCALNET=1 npm run sdk:test` (local stack running) |
 | Build the dapp | `npm run dapp:build` |
 | Rust build and tests | `cargo test --workspace` |
 | Rust lint | `cargo fmt --check && cargo clippy --workspace --all-targets` |
@@ -140,6 +140,6 @@ CI (`.github/workflows/sdk.yml`) typechecks and tests the SDK and builds the dap
 
 Issues and pull requests are welcome. A few conventions:
 
-- **Change the spec with the code.** If behavior changes, update `spec/quilt-relay-spec.md` and `spec/registry.md` in the same pull request. The Rust gateway, the SDK and the mock gateway must agree with the spec.
+- **Change the spec with the code.** If behavior changes, update `spec/voidwire-msg-spec.md` and `spec/registry.md` in the same pull request. The Rust gateway, the SDK and the mock gateway must agree with the spec.
 - **Use names, not enums.** Every choice between kinds of thing is a string name from the registry, and every format carries a version. New kinds add a name; they never renumber anything.
 - **Pin GitHub Actions** by full commit SHA. The workflow lint checks it.

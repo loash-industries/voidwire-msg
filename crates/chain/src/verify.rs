@@ -6,8 +6,8 @@
 
 use crate::graphql::Sui;
 use crate::Error;
-use quilt_protocol::hash::{personal_message_digest, sui_address};
-use quilt_protocol::Address;
+use voidwire_msg_protocol::hash::{personal_message_digest, sui_address};
+use voidwire_msg_protocol::Address;
 
 /// Sui signature scheme flags and their registry names (spec 5.2). Flag 4
 /// was BLS12-381 and isn't a wallet scheme; 5, zkLogin, is out of v1.
@@ -83,8 +83,8 @@ pub async fn personal_message(
 /// Enum variants: 0 Ed25519, 1 Secp256k1, 2 Secp256r1, 3 ZkLogin, 4 Passkey,
 /// and later ones (MLDSA65, Secp384r1) this gateway doesn't take.
 fn multisig_members(body: &[u8]) -> Result<(), Error> {
-    use quilt_protocol::bcs::Reader;
-    let bad = |e: quilt_protocol::bcs::Error| Error::Decode(format!("multisig: {e}"));
+    use voidwire_msg_protocol::bcs::Reader;
+    let bad = |e: voidwire_msg_protocol::bcs::Error| Error::Decode(format!("multisig: {e}"));
     let refuse = |what: &str, v: u64| match v {
         3 => Err(Error::Unsupported(format!(
             "a zkLogin {what} in a multisig: zkLogin is out of v1"
@@ -134,7 +134,7 @@ mod tests {
 
     #[test]
     fn multisig_member_schemes() {
-        let ts = quilt_protocol::encoding::from_hex(MULTISIG_TS).unwrap();
+        let ts = voidwire_msg_protocol::encoding::from_hex(MULTISIG_TS).unwrap();
         assert_eq!(ts[0], 3);
         assert!(multisig_members(&ts[1..]).is_ok());
 

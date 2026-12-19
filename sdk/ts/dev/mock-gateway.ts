@@ -1,4 +1,4 @@
-// A mock Quilt Relay gateway for SDK tests and dapp development, until the
+// A mock Voidwire Msg gateway for SDK tests and dapp development, until the
 // Rust relay server (crates/server) is running. It is NOT a gateway: nothing is
 // stored on Walrus or announced on Sui, and "sealing" is simulated: messages
 // are packed into p<n> patches as a sealer would (5.6), under placeholder blob

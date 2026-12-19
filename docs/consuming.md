@@ -1,6 +1,6 @@
 # How messages are consumed
 
-This covers the read side. An indexer follows Sui and gateway feeds, reads quilt manifests from Walrus and keeps a database. It can follow every gateway or a chosen few, and anyone can run one, gateway or not. That database then answers two kinds of request: one thread's history, and everything a user is allowed to read. Section numbers point at [the spec](../spec/quilt-relay-spec.md), and [`examples/read-thread.ts`](../examples/read-thread.ts) runs the client half of it against the example quilt.
+This covers the read side. An indexer follows Sui and gateway feeds, reads quilt manifests from Walrus and keeps a database. It can follow every gateway or a chosen few, and anyone can run one, gateway or not. That database then answers two kinds of request: one thread's history, and everything a user is allowed to read. Section numbers point at [the spec](../spec/voidwire-msg-spec.md), and [`examples/read-thread.ts`](../examples/read-thread.ts) runs the client half of it against the example quilt.
 
 > **What's built.** This page describes the design. This repository doesn't include an indexer yet (milestone M3), so today:
 >

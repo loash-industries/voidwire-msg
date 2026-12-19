@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish quilt_relay to Sui testnet from the active address of your Sui CLI
+# Publish voidwire_msg to Sui testnet from the active address of your Sui CLI
 # config, and write deploy/testnet/deployment.json.
 #
 #   move/scripts/publish-testnet.sh --dry-run   # build, link and estimate gas

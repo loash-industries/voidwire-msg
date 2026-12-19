@@ -1,10 +1,10 @@
-# Quilt Relay: one-pager
+# Voidwire Msg: one-pager
 
-*Summary of [quilt-relay-spec.md](quilt-relay-spec.md), Draft v0.5. Where they differ, the spec is right.*
+*Summary of [voidwire-msg-spec.md](voidwire-msg-spec.md), Draft v0.5. Where they differ, the spec is right.*
 
 ## What it is
 
-Quilt Relay is an open messaging protocol for Sui apps:
+Voidwire Msg is an open messaging protocol for Sui apps:
 
 - **Encrypted.** Messages are end-to-end encrypted.
 - **Signed.** Each message is signed by the sender's Sui address.
@@ -15,7 +15,7 @@ Quilt Relay is an open messaging protocol for Sui apps:
 
 Storing messages in Sui objects would cost millions of dollars a year at 2.5 million messages a day. Walrus is cheap per byte, but only in bulk, because every blob carries about 61 MiB of fixed overhead.
 
-So Quilt Relay batches messages into a Walrus **quilt**: many messages per patch, up to about 18,000 messages in a 24 MiB quilt. At volume that comes to about **$0.76 per million messages**, with one year of retention. A quiet gateway pays a floor of about $4 to $5 a year.
+So Voidwire Msg batches messages into a Walrus **quilt**: many messages per patch, up to about 18,000 messages in a 24 MiB quilt. At volume that comes to about **$0.76 per million messages**, with one year of retention. A quiet gateway pays a floor of about $4 to $5 a year.
 
 ## How it works
 

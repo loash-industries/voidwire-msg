@@ -2,9 +2,9 @@
 //! bundle bytes per day, in fixed windows, in memory. Several ingest instances each enforce
 //! their own share; a shared store comes with M4's quotas work.
 
-use quilt_protocol::Address;
 use std::collections::HashMap;
 use std::sync::Mutex;
+use voidwire_msg_protocol::Address;
 
 pub struct RateLimiter {
     per_minute: u32,

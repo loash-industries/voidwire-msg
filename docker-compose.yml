@@ -1,4 +1,4 @@
-# Quilt Relay local stack.
+# Voidwire Msg local stack.
 #
 # Each part of the repo owns its own compose file, and this file only
 # includes them, so nobody edits someone else's services. Add your file's
@@ -7,7 +7,7 @@
 #   docker compose up -d              # localnet, package, then everything else
 #   docker compose run --rm move-smoke
 #   docker compose down -v
-name: quilt-relay
+name: voidwire-msg
 
 include:
   - move/compose.yml          # Sui localnet and the Move package (move/README.md)

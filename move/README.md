@@ -1,4 +1,4 @@
-# quilt_relay Move package
+# voidwire_msg Move package
 
 The one Move package every gateway and client shares (spec section 6). It has three modules:
 
@@ -10,14 +10,16 @@ Apps rarely call it directly: the [TypeScript SDK](../sdk/ts/README.md)'s Sui ba
 
 The current testnet deployment is in [`deploy/testnet/deployment.json`](../deploy/testnet/deployment.json), and its IDs are listed in [spec/registry.md](../spec/registry.md#deployments).
 
-| Network | Package (original ID) | `ThreadRegistry` |
-|---|---|---|
-| testnet | `0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91` | `0x648ef26309cd180fafcf239ca1aa32689bb86f382f39d15c9f702af0e690abb3` |
+| Network | MVR name | Package (original ID) | `ThreadRegistry` |
+|---|---|---|---|
+| testnet | `@voidwire/msg-c8-live-v0` (not registered yet) | `0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91` | `0x648ef26309cd180fafcf239ca1aa32689bb86f382f39d15c9f702af0e690abb3` |
+
+The MVR names follow the loash-industries scheme, `@<namespace>/<package>-c<cycle>-<world-env>-v<N>` on testnet. The testnet lineage links Armature's cycle 8 `live` package (`@armature/framework-c8-live-v0`), so it's labelled `c8-live`. An upgrade keeps the name. A fresh publish takes the next `-v<N>`. Mainnet will be `@voidwire/msg-v0`. The package was published as `quilt_relay` and renamed in source only. The named address isn't stored on chain, so upgrades are unaffected.
 
 ```
 move/
   sources/        gateway.move, thread.move, version.move
-  tests/          unit tests (132)
+  tests/          unit tests (130)
   mocks/walrus/   localnet stand-in for walrus::blob, same Blob layout
   mocks/armature/ Armature's ou interface: a mock on localnet, the real package on testnet
   mocks/armature_staking/ empty stand-in for armature_staking, which real Armature links
@@ -44,7 +46,7 @@ sui move test  -e localnet   # the tests need the mocks to make Blobs and OUs
 
 Real Walrus can't certify a blob on localnet without a storage committee. So on localnet, `walrus::blob::new_certified(blob_id: u256, size: u64, end_epoch: u32, ctx): Blob` stands in for register, upload and certify. The mock's `Blob` and `Storage` have the real field layout.
 
-On testnet, `quilt_relay` uses only three things from Armature: `ou::OU`, `ou::is_governance_member` and `ou::encrypt_epoch`. `mocks/armature` declares them with the real signatures, and its `Published.toml` points at the real package. Its source doesn't match Armature's bytecode, so the testnet publish skips dependency verification. Real Armature links `armature_staking` (`0xdaadaa80…8ed7`), so anything that links Armature must have it in its graph too, or the publish fails with `InvalidLinkage`. `mocks/armature_staking` is an empty package that holds its place, and its `Published.toml` points at the real one. The mock's `OU` and `governance::GovernanceConfig` have the real layout: `GovernanceConfig` is an enum, `Board { members, member_count, roster_version }` or `Staked { … }`, and `OU` ends with `min_version`. So off-chain readers of the board work the same on localnet. A new board's members join at roster version 0, as in Armature. `ou::mock_create(board)`, `mock_create_staked`, `mock_add_member`, `mock_remove_member` and `mock_bump_epoch` stand in for Armature's governance; a removal advances `encrypt_epoch`, and nobody is on a staked OU's board.
+On testnet, `voidwire_msg` uses only three things from Armature: `ou::OU`, `ou::is_governance_member` and `ou::encrypt_epoch`. `mocks/armature` declares them with the real signatures, and its `Published.toml` points at the real package. Its source doesn't match Armature's bytecode, so the testnet publish skips dependency verification. Real Armature links `armature_staking` (`0xdaadaa80…8ed7`), so anything that links Armature must have it in its graph too, or the publish fails with `InvalidLinkage`. `mocks/armature_staking` is an empty package that holds its place, and its `Published.toml` points at the real one. The mock's `OU` and `governance::GovernanceConfig` have the real layout: `GovernanceConfig` is an enum, `Board { members, member_count, roster_version }` or `Staked { … }`, and `OU` ends with `min_version`. So off-chain readers of the board work the same on localnet. A new board's members join at roster version 0, as in Armature. `ou::mock_create(board)`, `mock_create_staked`, `mock_add_member`, `mock_remove_member` and `mock_bump_epoch` stand in for Armature's governance; a removal advances `encrypt_epoch`, and nobody is on a staked OU's board.
 
 ## Local stack
 
@@ -66,7 +68,7 @@ docker compose down -v
 
 The `sui` service reports healthy once all three answer. `move-publish` then does the following and exits:
 
-1. Publishes the two mocks and `quilt_relay`.
+1. Publishes the two mocks and `voidwire_msg`.
 2. Funds a new sealer key and mints its `GatewayCap`.
 3. Writes `deploy/localnet/deployment.json` and `deploy/localnet/sealer.key`.
 

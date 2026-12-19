@@ -20,7 +20,7 @@ const sui = (addr = owner.toSuiAddress()) => ({
     }),
   },
 });
-const info = (proof: unknown): GatewayInfo => ({ protocol: 'quilt-relay', api_versions: [1], gateway: GATEWAY, roles: [], package: { original_id: '0x' + '01'.repeat(32), current_id: '', version: '1' }, proof });
+const info = (proof: unknown): GatewayInfo => ({ protocol: 'voidwire-msg', api_versions: [1], gateway: GATEWAY, roles: [], package: { original_id: '0x' + '01'.repeat(32), current_id: '', version: '1' }, proof });
 
 describe('gateway URL proof (7.2)', () => {
   it('canonicalizes the base URL', () => {

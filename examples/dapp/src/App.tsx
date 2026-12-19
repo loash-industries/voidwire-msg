@@ -175,7 +175,7 @@ function TopBar({ mode, gatewayUrl, onMode, onGateway, children }: { mode: Mode;
 
   return (
     <header className="topbar">
-      <h1>Quilt Relay demo</h1>
+      <h1>Voidwire Msg demo</h1>
       <nav className="tabs" aria-label="Mode">
         <button className={mode === 'dev' ? 'active' : ''} onClick={() => onMode('dev')}>
           Dev

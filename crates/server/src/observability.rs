@@ -1,6 +1,6 @@
 //! Logging and request correlation, as in template-rust-stack-api.
 //!
-//! Logs are JSON lines, filtered by `RUST_LOG` (`info,quilt_relay=debug`) or,
+//! Logs are JSON lines, filtered by `RUST_LOG` (`info,voidwire_msg=debug`) or,
 //! failing that, `LOG_LEVEL` (`error`, `warn`, `info`, `debug`, `trace`).
 //! `LOG_PRETTY_PRINT=true` prints plain text instead, for a terminal.
 

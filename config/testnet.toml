@@ -1,12 +1,12 @@
 # Anchored gateway on Sui testnet, storing quilts on Walrus testnet.
 #
-#   QUILT_RELAY_DEPLOYMENT=deploy/testnet/deployment.json   # package IDs, GraphQL
-#   QUILT_RELAY_GATEWAY_ID=0x...    # the GatewayCap, until deployment.json has it
-#   QUILT_RELAY_SEALER_KEY=suiprivkey1...   # owns the cap and pays for gas
-#   QUILT_RELAY_PUBLIC_URL=https://...      # the URL clients call; it's signed in /v1/info
+#   VOIDWIRE_MSG_DEPLOYMENT=deploy/testnet/deployment.json   # package IDs, GraphQL
+#   VOIDWIRE_MSG_GATEWAY_ID=0x...    # the GatewayCap, until deployment.json has it
+#   VOIDWIRE_MSG_SEALER_KEY=suiprivkey1...   # owns the cap and pays for gas
+#   VOIDWIRE_MSG_PUBLIC_URL=https://...      # the URL clients call; it's signed in /v1/info
 #   DATABASE_URL=postgres://...
 #
-# `quilt-relay mint-cap --config config/testnet.toml` mints the cap for the
+# `voidwire-msg mint-cap --config config/testnet.toml` mints the cap for the
 # sealer key; fund that key from the testnet faucet first.
 
 [gateway]
