@@ -535,10 +535,127 @@ impl Sui {
     }
 }
 
+/// Milliseconds since the Unix epoch for a GraphQL `DateTime`, such as
+/// `2026-12-18T21:24:44.377Z`. Only the UTC `Z` form Sui GraphQL returns.
+pub fn parse_datetime_ms(s: &str) -> Option<u64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || !s.ends_with('Z') {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, mo, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (h, mi, sec) = (n(11..13)?, n(14..16)?, n(17..19)?);
+    let frac = &s[19..s.len() - 1];
+    let ms = match frac.strip_prefix('.') {
+        None if frac.is_empty() => 0,
+        Some(f) if !f.is_empty() && f.bytes().all(|c| c.is_ascii_digit()) => {
+            format!("{:0<3}", &f[..f.len().min(3)])
+                .parse::<i64>()
+                .ok()?
+        }
+        _ => return None,
+    };
+    // Days from civil (Howard Hinnant's algorithm).
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((mo + 9) % 12) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(((days * 24 + h) * 60 + mi) * 60_000 + sec * 1000 + ms).ok()
+}
+
+/// A zkLogin check made live, with the epoch the node checked it in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveCheck {
+    pub valid: bool,
+    pub epoch: u64,
+    pub epoch_start_ms: u64,
+}
+
+impl Sui {
+    /// The length of a Sui epoch, from the system state's parameters.
+    pub async fn epoch_duration_ms(&self) -> Result<u64, Error> {
+        let d = self
+            .query("{ epoch { systemState { json } } }", json!({}))
+            .await?;
+        d["epoch"]["systemState"]["json"]["parameters"]["epoch_duration_ms"]
+            .as_str()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| Error::Decode("epoch_duration_ms".into()))
+    }
+
+    /// Verifies a signature over a personal message, as `verify_personal_message`
+    /// does, and reports the epoch the node checked it in, from the same query.
+    /// For zkLogin, whose validity can change when an epoch ends (ADR 0002).
+    pub async fn verify_personal_message_live(
+        &self,
+        message: &[u8],
+        signature: &[u8],
+        author: &Address,
+    ) -> Result<LiveCheck, Error> {
+        let q = "query($m: Base64!, $s: Base64!, $a: SuiAddress!) { epoch { epochId startTimestamp } \
+                 verifySignature(message: $m, signature: $s, intentScope: PERSONAL_MESSAGE, author: $a) { success } }";
+        let resp = self
+            .http
+            .post_json(
+                &self.url,
+                &json!({ "query": q, "variables": { "m": b64std(message), "s": b64std(signature), "a": hex0x(author) } }),
+            )
+            .await?;
+        let errors: Vec<&str> = resp["errors"]
+            .as_array()
+            .map(|e| e.iter().filter_map(|x| x["message"].as_str()).collect())
+            .unwrap_or_default();
+        // An invalid signature is an error starting "Verification failed". Any
+        // other error stays an error, so a valid signature isn't refused for it.
+        if let Some(e) = errors
+            .iter()
+            .find(|m| !m.starts_with("Verification failed"))
+        {
+            return Err(Error::GraphQl((*e).to_string()));
+        }
+        let epoch = &resp["data"]["epoch"];
+        let id = epoch["epochId"]
+            .as_u64()
+            .ok_or_else(|| Error::Decode("epochId".into()))?;
+        let start = epoch["startTimestamp"]
+            .as_str()
+            .and_then(parse_datetime_ms)
+            .ok_or_else(|| Error::Decode("startTimestamp".into()))?;
+        let valid =
+            errors.is_empty() && resp["data"]["verifySignature"]["success"].as_bool() == Some(true);
+        Ok(LiveCheck {
+            valid,
+            epoch: id,
+            epoch_start_ms: start,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::keys::{Ed25519Signer, Signer};
+
+    #[test]
+    fn datetimes() {
+        assert_eq!(parse_datetime_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            parse_datetime_ms("2026-12-18T21:24:44.377Z"),
+            Some(1_797_629_084_377)
+        );
+        assert_eq!(
+            parse_datetime_ms("2026-09-05T07:24:56.2Z"),
+            Some(1_788_593_096_200)
+        );
+        assert_eq!(
+            parse_datetime_ms("2024-02-29T12:00:00.123456Z"),
+            Some(1_709_208_000_123)
+        );
+        assert_eq!(parse_datetime_ms("2026-12-18T21:24:44+00:00"), None);
+        assert_eq!(parse_datetime_ms("2026-12-18"), None);
+    }
 
     /// Hits the public testnet endpoint: `cargo test -p voidwire-msg-chain -- --ignored`.
     #[tokio::test]
@@ -551,6 +668,29 @@ mod tests {
         let (epoch, pkg) = sui.walrus_state(&system).await.unwrap();
         assert!(epoch > 600, "epoch {epoch}");
         assert_ne!(pkg, [0; 32]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn testnet_live_check_reads_the_epoch() {
+        let sui = Sui::new(TESTNET_GRAPHQL);
+        let key = Ed25519Signer::from_seed([7; 32]);
+        let msg = b"Voidwire Msg session";
+        let sig = key.sign_personal_message(msg);
+        let ok = sui
+            .verify_personal_message_live(msg, &sig, &key.address())
+            .await
+            .unwrap();
+        assert!(ok.valid);
+        assert!(ok.epoch > 1000, "epoch {}", ok.epoch);
+        assert!(ok.epoch_start_ms > 1_700_000_000_000);
+        let bad = sui
+            .verify_personal_message_live(b"tampered", &sig, &key.address())
+            .await
+            .unwrap();
+        assert!(!bad.valid);
+        assert_eq!(bad.epoch, ok.epoch);
+        assert_eq!(sui.epoch_duration_ms().await.unwrap(), 86_400_000);
     }
 
     #[tokio::test]

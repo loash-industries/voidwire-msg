@@ -28,6 +28,7 @@ A user can be in any number of each. OU channels only work for board-governed OU
 - The same session works with every gateway, so a user whose conversations live on different gateways still signs in once.
 - The user never needs SUI or WAL. Each conversation's gateway pays for storage, and a gateway sponsors every transaction the user makes (7.4).
 - When the session runs out, the app asks for a new signature. Gateways turn away anything signed with an expired session.
+- zkLogin wallets, such as EVE Vault and Slush, sign in the same way, with one prompt. Their session also ends when the wallet's own login does, and the wallet asks the user to log in again then anyway. Each wallet sets how long its login lasts, up to 30 Sui epochs. Signing in late in the login's last epoch gives a short session, minutes at worst. Rarely, a session ends early because the login provider retired the key behind it (5.2).
 
 ## 2. The conversation list
 
@@ -49,6 +50,7 @@ Unread counts come from comparing the newest sequence number in each conversatio
 - Each message shows its sender's address, its time and the message it replies to. Before showing anything, the app checks the sender's signature and their session, that the gateway that accepted the message is the one the conversation named at the time and, once it's stored, that the same gateway announced it on Sui, and that the sender was a member when the gateway received the message (8.2). The time the gateway gives is checked against the time the message was announced on Sui, so a gateway can't backdate a message by more than a day (5.5).
 - Messages are ordered by the gateway's sequence number, within each stretch of time the conversation spent on one gateway. If one is missing, the app shows a marker in its place, for example "1 message missing" between 41 and 43 (5.5).
 - New members can read the whole history from before they joined (6.1).
+- Messages from zkLogin senders may show as verifying for a moment the first time they load. The app checks them against Sui's history for the epoch they were sent in, once per sender login per epoch, then caches the answer (5.2).
 - History goes back as far as storage lasts. That's one year by default, longer if the operator renews (7.6).
 
 ## 4. Sending a message
@@ -129,6 +131,8 @@ On a new device, or to make a backup, the app can pull every message the user ca
 | Anyone else | The sender, conversation ID and time of each message as soon as it's accepted, sizes, and whether an address or OU appears in a given quilt | Message text, file names or file contents |
 | A removed member | Messages they decrypted, or whose keys they kept, before removal | Anything sent after they left |
 
+Anyone can also see which login provider a zkLogin sender uses, such as EVE Frontier or Google, in every message they send. Nobody can see the account (5.2).
+
 Messages can't be edited or deleted in v1. They stay on Walrus until their storage period ends.
 
 ## 10. When something goes wrong
@@ -138,6 +142,9 @@ Messages can't be edited or deleted in v1. They stay on Walrus until their stora
 | A message uses a kind the app doesn't know | A placeholder in its place asking them to update the app (5.9) |
 | A message fails its signature or gateway check | It isn't shown as a normal message. The app marks it as failed |
 | The sender wasn't a member when it was received | The app marks it as from a non-member |
+| The app can't check a message's zkLogin sender, because no source of Sui's history answers for that epoch | The message shows, marked as unverified. The app says it couldn't check the sender, not that the message failed (5.2) |
+| The conversation's gateway doesn't take zkLogin wallets yet | Sending and reading through that gateway fail with the gateway named. Stored history still loads from Walrus. Admins get a way to move the conversation (5.2) |
+| A zkLogin session ends early, because the login provider retired the key behind it | A prompt to sign in again. Unsent messages wait in the outbox (5.2) |
 | The conversation's gateway is one the app has no address for | A prompt to enter the gateway's URL |
 | A message is missing from the sequence | A "message missing" marker in its place |
 | The session has expired | A prompt to sign in again |

@@ -1,6 +1,15 @@
 // VoidwireMsgClient: the SDK's entry point (spec 8).
 
-import { assertSendableSession, buildRequestAuth, createSealSessionDelegation, createSessionDelegation, type SessionAuthority, type WalletSigner } from './auth.ts';
+import {
+  assertSendableSession,
+  buildRequestAuth,
+  createSealSessionDelegation,
+  createSessionDelegation,
+  type SessionAuthority,
+  sessionWalletSignature,
+  UnsupportedWalletError,
+  type WalletSigner,
+} from './auth.ts';
 import { chunkDigest, decryptAttachment, type FileInput, prepareAttachments } from './attachments.ts';
 import { type Bytes, fromB64url, normalizeId, toB64url } from './bytes.ts';
 import { encodeTextContent, type Principal } from './content.ts';
@@ -15,6 +24,7 @@ import { comparePositions, findGaps, parsePosition } from './position.ts';
 import { type QuiltMessage, readMessageRecord, type SealMeta } from './read.ts';
 import { chunkName, messageAt } from './record.ts';
 import { type CreateThreadInput, homeGateway, type Membership, type ThreadBackend, type ThreadInfo } from './threads/types.ts';
+import { holdsZkLogin, SUI_GRAPHQL_URLS, type SuiHistory, suiGraphQLHistory, zkLoginSessionEndMs } from './zklogin.ts';
 import { nodeZstdCodec, type ZstdCodec } from './zstd.ts';
 
 export interface VoidwireMsgClientOptions {
@@ -35,8 +45,13 @@ export interface VoidwireMsgClientOptions {
    * For checking delegations, zkLogin wallet signatures and gateway URL proofs.
    * `allowUnprovenGateway` publishes to an anchored gateway without checking its
    * URL proof (7.2). Only for tests.
+   *
+   * `history` checks zkLogin senders as Sui saw them in their messages' epochs
+   * (ADR 0002): a source, or a Sui GraphQL URL that keeps history. Default:
+   * Mysten's public GraphQL service for `suiClient.network`, if that's testnet or
+   * mainnet. `false`: none, and zkLogin senders show as unverified.
    */
-  verify?: { packageId?: string; suiClient?: any; allowUnprovenGateway?: boolean };
+  verify?: { packageId?: string; suiClient?: any; history?: SuiHistory | string | false; allowUnprovenGateway?: boolean };
   aggregatorUrl?: string;
   fetch?: typeof fetch;
   WebSocket?: typeof WebSocket;
@@ -159,13 +174,21 @@ export class VoidwireMsgClient {
       if (!packageId) throw new Error('session login needs auth.packageId, or a gateway whose /v1/info names its package');
       this.session = await createSessionDelegation(this.wallet, { packageId, ttlMs: this.#opts.auth?.ttlMs });
     }
-    // zkLogin, or a multisig holding it, can't send in v1 (5.2). Refused here, before any gateway sees it.
+    // A wallet scheme v1 doesn't know is refused here, before any gateway sees it (5.2).
     try {
-      return assertSendableSession(this.session);
+      assertSendableSession(this.session);
     } catch (e) {
       this.session = undefined;
       throw e;
     }
+    // A zkLogin session ends when its max_epoch does, if that comes first (ADR 0002).
+    const sig = sessionWalletSignature(this.session);
+    const suiClient = this.#opts.auth?.suiClient ?? this.#opts.verify?.suiClient;
+    if (holdsZkLogin(sig) && suiClient) {
+      const end = await zkLoginSessionEndMs(sig, suiClient);
+      if (end !== undefined && end < this.session.expiresAtMs) this.session = { ...this.session, expiresAtMs: end };
+    }
+    return this.session;
   }
 
   /** Reuses a session the app kept, if it hasn't expired. */
@@ -176,6 +199,43 @@ export class VoidwireMsgClient {
 
   get sessionValid() {
     return !!this.session && this.session.expiresAtMs > Date.now() + 30_000;
+  }
+
+  #historySource?: SuiHistory | null;
+
+  /** Where zkLogin senders are checked (ADR 0002). */
+  #suiHistory(): SuiHistory | undefined {
+    if (this.#historySource === undefined) {
+      const h = this.#opts.verify?.history;
+      const network = this.#opts.verify?.suiClient?.network as string | undefined;
+      const url = typeof h === 'string' ? h : h === undefined && network && network in SUI_GRAPHQL_URLS ? SUI_GRAPHQL_URLS[network as keyof typeof SUI_GRAPHQL_URLS] : undefined;
+      this.#historySource = url ? suiGraphQLHistory(url, { fetch: this.#opts.fetch }) : typeof h === 'object' ? h : null;
+    }
+    return this.#historySource ?? undefined;
+  }
+
+  /**
+   * A zkLogin session goes only to gateways that list `zklogin` (7.2, ADR 0002).
+   * Otherwise the gateway would refuse it: say which one, so the app can.
+   */
+  async #checkWalletAccepted(http: GatewayHttp, url: string) {
+    if (!this.session || !holdsZkLogin(sessionWalletSignature(this.session))) return;
+    const info = await http.info();
+    if (!info.accepts?.wallet_schemes?.includes('zklogin')) {
+      throw new UnsupportedWalletError('zklogin', `gateway ${info.gateway} at ${url} doesn't accept zkLogin wallets yet. Its thread admins can move the thread to a gateway that does.`);
+    }
+  }
+
+  /**
+   * Under a zkLogin session, a gateway's `expired` or `bad_signature` on the
+   * session means its login has lapsed: past max_epoch, or Sui dropped the
+   * provider key (ADR 0002, Decision 3). Drops the session, so the app signs in again.
+   */
+  #zkLoginLapsed(code: string | undefined): boolean {
+    if (code !== 'expired' && code !== 'bad_signature') return false;
+    if (!this.session || !holdsZkLogin(sessionWalletSignature(this.session))) return false;
+    this.session = undefined;
+    return true;
   }
 
   #requireSession(): SessionAuthority {
@@ -251,12 +311,15 @@ export class VoidwireMsgClient {
     const home = homeGateway(thread);
     const url = await this.gateways.urlFor(home.gateway);
     if (!url) throw new NoGatewayUrlError(home.gateway);
-    return { http: this.#httpFor(url), home, url };
+    const http = this.#httpFor(url);
+    await this.#checkWalletAccepted(http, url);
+    return { http, home, url };
   }
 
   async #readHttp(thread: ThreadInfo) {
     if (this.#opts.readGatewayUrl) {
       const http = this.#httpFor(this.#opts.readGatewayUrl);
+      await this.#checkWalletAccepted(http, this.#opts.readGatewayUrl);
       return { http, gatewayId: normalizeId((await http.info()).gateway) };
     }
     const { http, home } = await this.#homeHttp(thread);
@@ -470,6 +533,12 @@ export class VoidwireMsgClient {
           }
           return this.#deliverOnce(msgId, true);
         }
+        // The zkLogin login behind the session lapsed. The message waits for the next sign-in.
+        if (this.#zkLoginLapsed(err.code)) {
+          const error = { code: 'session_expired', message: `${err.message}. Sign in again.` };
+          this.outbox.update(msgId, { error });
+          return { msgId, state: 'queued', error };
+        }
         // Just after create, the gateway may not have the Thread yet (7.2). Ask once more.
         if (!retry && err.code === 'not_member') {
           await sleep(NOT_MEMBER_RETRY_MS);
@@ -496,6 +565,7 @@ export class VoidwireMsgClient {
       membership: (t: ThreadInfo, a: string) => this.#membership(t, a),
       packageId: this.#opts.verify?.packageId,
       suiClient: this.#opts.verify?.suiClient,
+      history: this.#suiHistory(),
       zstd: this.#zstd,
     };
   }
@@ -503,7 +573,10 @@ export class VoidwireMsgClient {
   async #history(threadId: string, q: HistoryQuery) {
     const ctx = await this.#readCtx(threadId);
     const { http, gatewayId } = await this.#readHttp(ctx.thread);
-    const page = await http.threadMessages(ctx.thread.threadId, { limit: 50, ...q }, this.#authorizer(gatewayId));
+    const page = await http.threadMessages(ctx.thread.threadId, { limit: 50, ...q }, this.#authorizer(gatewayId)).catch((e) => {
+      if (e instanceof GatewayError && this.#zkLoginLapsed(e.code)) throw new SessionExpiredError();
+      throw e;
+    });
     const opened = await Promise.all(page.messages.map(async (m) => readMessageRecord(m.record, await this.#sealMeta(m), ctx)));
     // The same (sender, msg_id) can sit in two terms after a move. Keep the earliest (5.5).
     const seen = new Set<string>();
@@ -602,7 +675,10 @@ export class VoidwireMsgClient {
           handlers.forEach((h) => h.onThread?.(f));
         },
         onState: (st, d) => handlers.forEach((h) => h.onState?.(st, d)),
-        onError: (f) => handlers.forEach((h) => h.onError?.(f)),
+        onError: (f) => {
+          const lapsed = this.#zkLoginLapsed(f.code);
+          handlers.forEach((h) => h.onError?.(lapsed ? { ...f, code: 'session_expired' } : f));
+        },
         onEnded: (threadId, f) => handlers.forEach((h) => h.onEnded?.(threadId, f)),
       },
     }).connect();

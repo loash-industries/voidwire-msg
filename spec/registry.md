@@ -79,8 +79,8 @@ The name follows the scheme flag in the first byte of a serialized Sui signature
 | `ed25519` | `0x00` | The signature alone | v1 |
 | `secp256k1` | `0x01` | The signature alone | v1 |
 | `secp256r1` | `0x02` | The signature alone | v1 |
-| `multisig` | `0x03` | The signature alone. Refused unless every key in it is of a v1 scheme listed here | v1 |
-| `zklogin` | `0x05` | Needs the provider keys Sui held when it was signed (5.2) | reserved |
+| `multisig` | `0x03` | The signature alone, or as `zklogin` is when it holds a `zklogin` signature or key. Refused unless every key in it is of a v1 scheme listed here | v1 |
+| `zklogin` | `0x05` | Sui's provider keys and epoch at the time it's checked at: a message's effective time for readers, now for gateways. Through Sui GraphQL `verifySignature` scoped to that epoch's reference checkpoint (5.2) | v1 |
 | `passkey` | `0x06` | The signature alone | v1 |
 
 ## Session key schemes (`Delegation.session_key_scheme`, `SealDelegation.session_key_scheme`, 5.2)

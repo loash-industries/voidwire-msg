@@ -60,6 +60,11 @@ pub struct Gateway {
     /// `/v1/threads` and for answering resends. At least 7 days.
     #[serde(default = "d_message_retention")]
     pub message_retention: String,
+    /// Accept zkLogin wallet signatures, alone or inside a multisig (spec
+    /// 5.2, ADR 0002), and list `zklogin` in `/v1/info`. Turn on once the
+    /// apps that read this gateway's threads verify zkLogin senders.
+    #[serde(default)]
+    pub accept_zklogin: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -18,8 +18,8 @@ export const SessionKeyScheme = { Ed25519: 'ed25519' } as const;
 
 /** Wallet signature schemes by the flag byte of a serialized Sui signature (registry). */
 export const WalletScheme: Record<number, string> = { 0x00: 'ed25519', 0x01: 'secp256k1', 0x02: 'secp256r1', 0x03: 'multisig', 0x05: 'zklogin', 0x06: 'passkey' };
-/** The ones v1 accepts. `zklogin` is reserved: old zkLogin signatures can't be checked (5.2). A multisig holding one is refused too. */
-export const V1_WALLET_SCHEMES: readonly string[] = ['ed25519', 'secp256k1', 'secp256r1', 'multisig', 'passkey'];
+/** The ones v1 accepts. `zklogin`, alone or in a multisig, is checked as Sui saw it in the message's epoch (5.2, ADR 0002). */
+export const V1_WALLET_SCHEMES: readonly string[] = ['ed25519', 'secp256k1', 'secp256r1', 'multisig', 'zklogin', 'passkey'];
 
 export type AuthTypeName = (typeof AuthType)[keyof typeof AuthType];
 export type SessionAuthTypeName = typeof AuthType.SealSession | typeof AuthType.Session;

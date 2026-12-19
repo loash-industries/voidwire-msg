@@ -1,8 +1,10 @@
 //! Signature checks. Ed25519 is verified locally with ring. Other Sui schemes
 //! (multisig, passkey, secp256k1/r1) go to the full node's `verifySignature`,
 //! so the gateway doesn't need fastcrypto; callers should cache those results
-//! per delegation. zkLogin is out of v1 (spec 5.2): it's refused as
-//! unsupported, alone or inside a multisig.
+//! per delegation. zkLogin (spec 5.2, ADR 0002), alone or inside a multisig,
+//! is checked by the node as of the current epoch: a zkLogin signature that
+//! passes now may fail in a later epoch, so callers cache it for one epoch
+//! at most (see [`holds_zklogin`]).
 
 use crate::graphql::Sui;
 use crate::Error;
@@ -10,14 +12,30 @@ use voidwire_msg_protocol::hash::{personal_message_digest, sui_address};
 use voidwire_msg_protocol::Address;
 
 /// Sui signature scheme flags and their registry names (spec 5.2). Flag 4
-/// was BLS12-381 and isn't a wallet scheme; 5, zkLogin, is out of v1.
+/// was BLS12-381 and isn't a wallet scheme.
 pub const WALLET_SCHEMES: &[(u8, &str)] = &[
     (0, "ed25519"),
     (1, "secp256k1"),
     (2, "secp256r1"),
     (3, "multisig"),
+    (5, "zklogin"),
     (6, "passkey"),
 ];
+
+/// The zkLogin flag.
+pub const ZKLOGIN: u8 = 5;
+
+/// Whether a Sui serialized signature is zkLogin, or a multisig holding a
+/// zkLogin signature or key. Such a signature's validity depends on the
+/// epoch and the provider keys Sui holds, so it can change at an epoch's end.
+/// A malformed multisig counts as not holding one.
+pub fn holds_zklogin(sig: &[u8]) -> bool {
+    match sig.first() {
+        Some(&ZKLOGIN) => true,
+        Some(3) => multisig_members(&sig[1..]).is_ok_and(|zk| zk),
+        _ => false,
+    }
+}
 
 pub fn scheme_name(flag: u8) -> Option<&'static str> {
     WALLET_SCHEMES
@@ -55,7 +73,7 @@ pub async fn personal_message(
         ))),
         Some(3) => {
             match multisig_members(&sig[1..]) {
-                Ok(()) => {}
+                Ok(_) => {}
                 // Malformed: not a valid signature.
                 Err(Error::Decode(_)) => return Ok(false),
                 Err(e) => return Err(e),
@@ -77,22 +95,23 @@ pub async fn personal_message(
 }
 
 /// Refuses a multisig with any signature or public key of a scheme v1
-/// doesn't accept, zkLogin above all. Layout as in sui-types:
+/// doesn't accept, and says whether it holds a zkLogin signature or key.
+/// Layout as in sui-types:
 /// `MultiSig { sigs: vector<CompressedSignature>, bitmap: u16,
 /// multisig_pk: { pk_map: vector<(PublicKey, u8)>, threshold: u16 } }`.
 /// Enum variants: 0 Ed25519, 1 Secp256k1, 2 Secp256r1, 3 ZkLogin, 4 Passkey,
-/// and later ones (MLDSA65, Secp384r1) this gateway doesn't take.
-fn multisig_members(body: &[u8]) -> Result<(), Error> {
+/// and later ones (MLDSA65, Secp384r1) this gateway doesn't take. A zkLogin
+/// signature is its authenticator's bytes and a zkLogin key its public
+/// identifier, each a length-prefixed vector.
+fn multisig_members(body: &[u8]) -> Result<bool, Error> {
     use voidwire_msg_protocol::bcs::Reader;
     let bad = |e: voidwire_msg_protocol::bcs::Error| Error::Decode(format!("multisig: {e}"));
-    let refuse = |what: &str, v: u64| match v {
-        3 => Err(Error::Unsupported(format!(
-            "a zkLogin {what} in a multisig: zkLogin is out of v1"
-        ))),
-        _ => Err(Error::Unsupported(format!(
+    let refuse = |what: &str, v: u64| {
+        Err(Error::Unsupported(format!(
             "multisig {what} of scheme variant {v}"
-        ))),
+        )))
     };
+    let mut zklogin = false;
     let mut r = Reader::new(body);
     let n = r.len(1).map_err(bad)?;
     for _ in 0..n {
@@ -100,7 +119,8 @@ fn multisig_members(body: &[u8]) -> Result<(), Error> {
             0..=2 => {
                 r.take(64).map_err(bad)?;
             }
-            4 => {
+            v @ (3 | 4) => {
+                zklogin |= v == 3;
                 let l = r.len(1).map_err(bad)?;
                 r.take(l).map_err(bad)?;
             }
@@ -113,6 +133,11 @@ fn multisig_members(body: &[u8]) -> Result<(), Error> {
         match r.uleb().map_err(bad)? {
             0 => r.take(32).map_err(bad)?,
             1 | 2 | 4 => r.take(33).map_err(bad)?,
+            3 => {
+                zklogin = true;
+                let l = r.len(1).map_err(bad)?;
+                r.take(l).map_err(bad)?
+            }
             v => return refuse("public key", v),
         };
         r.take(1).map_err(bad)?;
@@ -121,7 +146,7 @@ fn multisig_members(body: &[u8]) -> Result<(), Error> {
     if r.remaining() != 0 {
         return Err(Error::Decode("multisig: trailing bytes".into()));
     }
-    Ok(())
+    Ok(zklogin)
 }
 
 #[cfg(test)]
@@ -136,7 +161,8 @@ mod tests {
     fn multisig_member_schemes() {
         let ts = voidwire_msg_protocol::encoding::from_hex(MULTISIG_TS).unwrap();
         assert_eq!(ts[0], 3);
-        assert!(multisig_members(&ts[1..]).is_ok());
+        assert!(!multisig_members(&ts[1..]).unwrap());
+        assert!(!holds_zklogin(&ts));
 
         // sigs: [Ed25519(64)], bitmap, pk_map: [(Ed25519(32), 1), (Secp256k1(33), 1)], threshold
         let mut ok = vec![1u8, 0];
@@ -149,9 +175,10 @@ mod tests {
         ok.extend([9; 33]);
         ok.push(1);
         ok.extend([1, 0]);
-        assert!(multisig_members(&ok).is_ok());
+        assert!(!multisig_members(&ok).unwrap());
 
-        // The second key is zkLogin: refused even though only the Ed25519 key signed.
+        // The second key is zkLogin: accepted, and marked as holding zkLogin
+        // even though only the Ed25519 key signed.
         let mut zk = vec![1u8, 0];
         zk.extend([7; 64]);
         zk.extend([1, 0]);
@@ -161,16 +188,37 @@ mod tests {
         zk.extend([3, 3, 1, 2, 3]);
         zk.push(1);
         zk.extend([1, 0]);
-        assert!(matches!(multisig_members(&zk), Err(Error::Unsupported(_))));
+        assert!(multisig_members(&zk).unwrap());
+        assert!(holds_zklogin(&[vec![3], zk].concat()));
 
-        // A zkLogin signature.
-        let zs = [vec![1u8, 3, 2, 5, 5], vec![1, 0], vec![0]].concat();
-        assert!(matches!(multisig_members(&zs), Err(Error::Unsupported(_))));
+        // A zkLogin signature and its key.
+        let zs = [
+            vec![1u8, 3, 2, 5, 5],
+            vec![1, 0],
+            vec![1, 3, 1, 9, 1],
+            vec![1, 0],
+        ]
+        .concat();
+        assert!(multisig_members(&zs).unwrap());
+
+        // A key of a scheme this gateway doesn't take (variant 5, MLDSA65).
+        let other = [vec![0u8], vec![0, 0], vec![1, 5]].concat();
+        assert!(matches!(
+            multisig_members(&other),
+            Err(Error::Unsupported(_))
+        ));
+
+        // A zkLogin key whose length runs past the end.
+        let short = [vec![0u8], vec![0, 0], vec![1, 3, 9, 1]].concat();
+        assert!(matches!(multisig_members(&short), Err(Error::Decode(_))));
     }
 
     #[tokio::test]
-    async fn zklogin_flag_is_unsupported() {
+    async fn zklogin_needs_the_node() {
         let sig = [5u8; 200];
+        assert!(holds_zklogin(&sig));
+        assert_eq!(scheme_name(ZKLOGIN), Some("zklogin"));
+        // Offline, only Ed25519 can be checked.
         assert!(matches!(
             personal_message(None, &[0; 32], b"m", &sig).await,
             Err(Error::Unsupported(_))

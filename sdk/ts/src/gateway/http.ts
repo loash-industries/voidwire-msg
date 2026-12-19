@@ -12,6 +12,8 @@ export type GatewayInfo = {
   accepts?: {
     envelope_versions?: number[];
     auth?: string[];
+    /** Wallet signature schemes it takes in delegations and wallet auth (5.2). A zkLogin session goes only where this lists `zklogin`. */
+    wallet_schemes?: string[];
     scopes?: string[];
     ciphers?: string[];
     compression?: string[];

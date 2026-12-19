@@ -8,6 +8,7 @@ import { verifyPersonalMessageSignature } from '@mysten/sui/verify';
 import * as B from '../bcs.ts';
 import { fromB64url, idBytes, normalizeId, toB64, toB64url } from '../bytes.ts';
 import { blake2b256, domain } from '../hash.ts';
+import { holdsZkLogin } from '../zklogin.ts';
 import type { GatewayInfo } from './http.ts';
 
 export const URL_PROOF_VERSION = 1;
@@ -62,6 +63,14 @@ export async function verifyUrlProof(
   const age = (opts.nowMs ?? Date.now()) - Number(proof.issued_at_ms);
   if (!(age <= URL_PROOF_MAX_AGE_MS)) return { ok: false, reason: 'URL proof is more than 7 days old' };
   if (age < -5 * 60_000) return { ok: false, reason: 'URL proof is dated in the future' };
+  // A keypair scheme, or a multisig of them. A zkLogin signature would lapse within the proof's 7 days (ADR 0002, Decision 5).
+  let sig: Uint8Array;
+  try {
+    sig = fromB64url(proof.signature);
+  } catch {
+    return { ok: false, reason: 'URL proof signature is not base64url' };
+  }
+  if (holdsZkLogin(sig)) return { ok: false, reason: 'URL proof is signed with zkLogin; it must be a keypair scheme or a multisig of them' };
 
   let owner: string | undefined;
   let type: string | undefined;
@@ -82,7 +91,7 @@ export async function verifyUrlProof(
   }
   if (!owner) return { ok: false, reason: `GatewayCap ${gateway} is not owned by an address` };
   const digest = urlProofDigest({ gateway, url: proof.url, issuedAtMs: BigInt(proof.issued_at_ms) });
-  const valid = await verifyPersonalMessageSignature(digest, toB64(fromB64url(proof.signature)), { address: owner, client: opts.suiClient } as any).then(
+  const valid = await verifyPersonalMessageSignature(digest, toB64(sig), { address: owner, client: opts.suiClient } as any).then(
     () => true,
     () => false,
   );

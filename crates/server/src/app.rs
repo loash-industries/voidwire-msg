@@ -49,6 +49,7 @@ impl App {
                 cfg.original_package_id,
                 check_package,
                 cfg.clock_skew.as_millis() as u64,
+                cfg.raw.gateway.accept_zklogin,
             ),
             limiter: RateLimiter::new(
                 cfg.raw.limits.messages_per_minute_per_address,
