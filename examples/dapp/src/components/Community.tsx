@@ -1,6 +1,6 @@
 // A channel shown as a community: header, "create post", sort tabs and the feed.
 
-import type { FileInput, ThreadInfo } from '@voidwire/msg-sdk';
+import type { FileInput, ThreadInfo } from '@voidwirexyz/msg-sdk';
 import { useEffect, useMemo, useState } from 'react';
 import type { Mode } from '../config.ts';
 import { buildPosts, communityName, composePost, type Post, type SortMode, timeAgo } from '../posts.ts';

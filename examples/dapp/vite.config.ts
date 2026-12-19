@@ -42,7 +42,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), voidwireSearch(env.VOIDWIRE_KEY)],
     server: { port: 5173, strictPort: true },
     resolve: {
-      // Resolve @voidwire/msg-sdk to its TypeScript source (its "source" export) rather than its built dist/.
+      // Resolve @voidwirexyz/msg-sdk to its TypeScript source (its "source" export) rather than its built dist/.
       conditions: ['source', ...defaultClientConditions],
       // One copy of the Mysten packages for the SDK and the app, so Transaction and keypair types match.
       dedupe: ['@mysten/sui', '@mysten/seal', '@mysten/bcs'],

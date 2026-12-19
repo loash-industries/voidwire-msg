@@ -10,7 +10,7 @@ import {
   VoidwireMsgClient,
   suiThreads,
   type ZstdCodec,
-} from '@voidwire/msg-sdk';
+} from '@voidwirexyz/msg-sdk';
 import { sui } from './accounts.ts';
 import { type Mode, testnetDeployment, WALRUS_TESTNET_AGGREGATOR } from './config.ts';
 

@@ -7,12 +7,12 @@
     "examples/dapp"
   ],
   "scripts": {
-    "sdk:test": "npm run test -w @voidwire/msg-sdk",
-    "sdk:typecheck": "npm run typecheck -w @voidwire/msg-sdk",
+    "sdk:test": "npm run test -w @voidwirexyz/msg-sdk",
+    "sdk:typecheck": "npm run typecheck -w @voidwirexyz/msg-sdk",
     "dapp": "npm run dev -w @voidwire/msg-dapp",
-    "mock-gateway": "npm run mock-gateway -w @voidwire/msg-sdk --",
+    "mock-gateway": "npm run mock-gateway -w @voidwirexyz/msg-sdk --",
     "dapp:build": "npm run build -w @voidwire/msg-dapp",
     "dapp:build:test": "npm run build:test -w @voidwire/msg-dapp",
-    "sdk:test:ci": "npm run test:ci -w @voidwire/msg-sdk"
+    "sdk:test:ci": "npm run test:ci -w @voidwirexyz/msg-sdk"
   }
 }

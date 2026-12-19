@@ -1,4 +1,4 @@
-import type { FileInput } from '@voidwire/msg-sdk';
+import type { FileInput } from '@voidwirexyz/msg-sdk';
 import { useRef, useState } from 'react';
 
 /** Spec 7.2 bundle limit, less room for the envelope and framing. */

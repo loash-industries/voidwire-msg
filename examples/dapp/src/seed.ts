@@ -3,7 +3,7 @@
 //   q/council: only a third "seeder" burner is a member. A and B see its posts
 //              and comment tree in place (author, time, size) but can't decrypt them.
 
-import type { FileInput, VoidwireMsgClient } from '@voidwire/msg-sdk';
+import type { FileInput, VoidwireMsgClient } from '@voidwirexyz/msg-sdk';
 import { balanceOf, loadBurner, sendSui } from './accounts.ts';
 import { MIN_BALANCE_MIST, type Mode, testnetDeployment } from './config.ts';
 import { composePost } from './posts.ts';

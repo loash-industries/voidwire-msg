@@ -7,7 +7,7 @@ name: SDK
 # No secrets: pull-request runs get a read-only token and nothing else.
 #
 # On pushes to main, `release` runs semantic-release in sdk/ts and stages the
-# new version of @voidwire/msg-sdk on npm for a maintainer to approve with 2FA
+# new version of @voidwirexyz/msg-sdk on npm for a maintainer to approve with 2FA
 # (`npm stage approve <id>`). Only commits scoped `sdk` release: feat(sdk),
 # fix(sdk), perf(sdk), or a breaking change in one (sdk/ts/.releaserc.json).
 # Setup and recovery: cortex-config skills/platform/publish-npm-package.md.

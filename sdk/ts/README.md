@@ -1,4 +1,4 @@
-# @voidwire/msg-sdk
+# @voidwirexyz/msg-sdk
 
 The TypeScript client for Voidwire Msg. It handles everything an app needs for encrypted messaging on Sui and Walrus:
 
@@ -12,7 +12,7 @@ It runs in browsers and in Node 22.18+. Section 8 of the [spec](https://github.c
 ## Install
 
 ```sh
-npm install @voidwire/msg-sdk @mysten/sui
+npm install @voidwirexyz/msg-sdk @mysten/sui
 ```
 
 It ships ES modules and type declarations, so it works with any bundler and in plain Node.
@@ -36,7 +36,7 @@ Signing, encryption, compression, the gateway API and streaming are the same in 
 
 ```ts
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
-import { DevThreadRegistry, keypairWallet, VoidwireMsgClient } from '@voidwire/msg-sdk';
+import { DevThreadRegistry, keypairWallet, VoidwireMsgClient } from '@voidwirexyz/msg-sdk';
 
 const registry = new DevThreadRegistry(); // or new DevThreadRegistry(localStorage)
 
@@ -69,7 +69,7 @@ On testnet, threads are objects of the shared Move package and keys go through S
 
 ```ts
 import { SuiGrpcClient } from '@mysten/sui/grpc';
-import { fromDeployment, keypairExecutor, keypairWallet, VoidwireMsgClient, suiThreads } from '@voidwire/msg-sdk';
+import { fromDeployment, keypairExecutor, keypairWallet, VoidwireMsgClient, suiThreads } from '@voidwirexyz/msg-sdk';
 import deployment from './deployment.json';
 
 const sui = new SuiGrpcClient({ network: 'testnet', baseUrl: 'https://fullnode.testnet.sui.io:443' });
@@ -166,7 +166,7 @@ VOIDWIRE_MSG_GATEWAY_URL=http://localhost:8080 npm run sdk:test # e2e against a 
 VOIDWIRE_MSG_LOCALNET=1 npm run sdk:test                        # the Sui backend against the localnet package
 ```
 
-`npm run build -w @voidwire/msg-sdk` writes `dist/`, which is what's published.
+`npm run build -w @voidwirexyz/msg-sdk` writes `dist/`, which is what's published.
 
 The localnet tests need the local stack running (`docker compose up -d`, see [move/README.md](https://github.com/loash-industries/voidwire-msg/blob/main/move/README.md#local-stack)).
 

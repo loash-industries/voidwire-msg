@@ -1,4 +1,4 @@
-import { delegationMessage } from '@voidwire/msg-sdk';
+import { delegationMessage } from '@voidwirexyz/msg-sdk';
 import { useState } from 'react';
 import { formatSui } from '../accounts.ts';
 import { explorerUrl, faucetUrl, MIN_BALANCE_MIST, type Mode } from '../config.ts';
