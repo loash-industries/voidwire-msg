@@ -49,11 +49,14 @@
   "dependencies": {
     "@mysten/bcs": "^2.1.4",
     "@mysten/seal": "^2.0.6",
-    "@mysten/sui": "^3.2.0",
     "@noble/hashes": "^2.5.1",
     "fzstd": "^0.1.1"
   },
+  "peerDependencies": {
+    "@mysten/sui": "^3.2.0"
+  },
   "devDependencies": {
+    "@mysten/sui": "^3.2.0",
     "@types/node": "^22.10.0",
     "@types/ws": "^8.18.2",
     "conventional-changelog-conventionalcommits": "^10.4.1",
