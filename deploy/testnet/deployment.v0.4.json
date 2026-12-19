@@ -1,0 +1,25 @@
+{
+  "network": "testnet",
+  "chain_id": "4c78adac",
+  "rpc_url": "https://fullnode.testnet.sui.io:443",
+  "grpc_url": "https://fullnode.testnet.sui.io:443",
+  "graphql_url": "https://graphql.testnet.sui.io/graphql",
+  "package_id": "0x724394b96aca65e27f1b9f74253a9a20ce7a8e4e3e5766b48cfb78f795cc8f31",
+  "original_package_id": "0x724394b96aca65e27f1b9f74253a9a20ce7a8e4e3e5766b48cfb78f795cc8f31",
+  "upgrade_cap_id": "0x6249394477e8f0db4a9dab6589e5c311c13f8d317626b4a154d33a64b93254ed",
+  "thread_registry_id": "0x47c9f193d2344c14f5b6155d0472dc8f492a259f6121f72aa8936d99e751e1ec",
+  "gateway_cap_id": null,
+  "walrus_package_id": "0xd84704c17fc870b8764832c535aa6b11f21a95cd6f5bb38a9b07d2cf42220c66",
+  "walrus_mock": false,
+  "armature_package_id": "0x0a9eee47251a9f8a264a18804b1d5e553514720c4f4f765a481d1f12b492624c",
+  "armature_mock": false,
+  "seal": {
+    "key_servers": [
+      "0x73d05d62c18d9374e3ea529e8e0ed6161da1a141a94d3f76ae3fe4e99356db75",
+      "0xf5d14a81a982144ae441cd7d64b09027f116a468bd36e7eca494f750591623c8"
+    ],
+    "threshold": 1
+  },
+  "publisher": "0xe788b6ce6a6d972a6cf1fdc30f508de6ab76ccdd182c3f3de7d6663c4243aeab",
+  "publish_digest": "3dzazDAM6v3NMi835SqsmgNaD8P3ib2oc6BdoVLqaRxn"
+}

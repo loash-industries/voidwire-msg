@@ -1,0 +1,65 @@
+# Gateway anchored on Sui testnet, run locally on :8082 with its own Postgres
+# (config/testnet-local.toml). It reads the package and GatewayCap from
+# deploy/testnet/deployment.json and the sealer key from
+# deploy/testnet/sealer.key.
+#
+# Opt-in, because it spends the sealer's testnet SUI and only one process
+# may hold the cap:
+#
+#   docker compose --profile testnet up -d --build relay-testnet
+#   curl localhost:8082/v1/info
+#   docker compose --profile testnet logs -f relay-testnet
+#
+# A gateway's database belongs to one package and GatewayCap, and the relay
+# refuses to start on another's. So each testnet package gets its own
+# volume: when deployment.json moves to a new package, add a new one here.
+# Older volumes keep the retired gateways' data until you delete them:
+#   relay-testnet-pgdata   package 0xbdba…2602, cap 0xb86f…201a (retired)
+services:
+  relay-testnet-postgres:
+    profiles: ["testnet"]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: quilt
+      POSTGRES_PASSWORD: quilt
+      POSTGRES_DB: quilt_relay
+    volumes:
+      - relay-testnet-31d94dea-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quilt -d quilt_relay"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  relay-testnet:
+    profiles: ["testnet"]
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      # rust-observability is a private git dependency (see the Dockerfile):
+      # GIT_AUTH_TOKEN=$(gh auth token) docker compose up --build
+      secrets:
+        - GIT_AUTH_TOKEN
+    image: quilt-relay:dev
+    environment:
+      DATABASE_URL: postgres://quilt:quilt@relay-testnet-postgres:5432/quilt_relay
+      QUILT_RELAY_CONFIG: /etc/quilt-relay/testnet-local.toml
+      QUILT_RELAY_DEPLOYMENT: /deploy/deployment.json
+      RUST_LOG: ${RUST_LOG:-info}
+      LOG_PRETTY_PRINT: "true"
+    volumes:
+      - ../../deploy/testnet:/deploy:ro
+    ports:
+      - "8082:8080"
+    restart: unless-stopped
+    depends_on:
+      relay-testnet-postgres:
+        condition: service_healthy
+
+volumes:
+  # package 0x31d94dea…7df91, cap 0x52e1…ff8c
+  relay-testnet-31d94dea-pgdata:
+
+secrets:
+  GIT_AUTH_TOKEN:
+    environment: GIT_AUTH_TOKEN

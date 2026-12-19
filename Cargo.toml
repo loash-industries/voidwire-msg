@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["crates/protocol", "crates/chain", "crates/server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+publish = false
+
+# Dependencies are kept deliberately small to keep cold builds fast:
+# no sqlx, no reqwest, no sui-sdk or walrus-sdk crates, no clap, no chrono.
+# BCS, base64/58, bech32 and Sui transaction building are hand-rolled in this
+# workspace, against test vectors.
+[workspace.dependencies]
+quilt-protocol = { path = "crates/protocol" }
+quilt-chain = { path = "crates/chain" }
+blake2 = { version = "0.10", default-features = false }
+ring = { version = "0.17", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false }
+bytes = "1"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", default-features = false }
+hyper-util = { version = "0.1", default-features = false }
+hyper-rustls = { version = "0.27", default-features = false }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[profile.release]
+debug = false
+strip = true

@@ -1,0 +1,100 @@
+# Sui localnet and the shared Move package, published fresh on every `up`.
+# Included by the root docker-compose.yml. Paths here are relative to move/.
+#
+# Other services wait for the package like this, and read
+# /deploy/deployment.json and /deploy/sealer.key:
+#
+#   depends_on:
+#     move-publish:
+#       condition: service_completed_successfully
+#   volumes:
+#     - ./deploy/localnet:/deploy:ro      # from the repo root
+#
+# The chain is regenerated each time `sui` starts. If `sui` restarts on its
+# own, run `docker compose up --force-recreate move-publish` to publish again.
+
+x-sui-image: &sui-image
+  image: quilt-relay/sui:${SUI_VERSION:-testnet-v1.86.1}
+  build:
+    context: .
+    dockerfile: Dockerfile
+    args:
+      SUI_VERSION: ${SUI_VERSION:-testnet-v1.86.1}
+
+services:
+  # gRPC on 9000 (no JSON-RPC), faucet on 9123, GraphQL on 9125. The indexer
+  # behind GraphQL uses a throwaway Postgres inside the container, so it starts
+  # empty with every new chain.
+  sui:
+    <<: *sui-image
+    user: sui
+    command:
+      - sui
+      - start
+      - --force-regenesis
+      - --with-faucet=0.0.0.0:9123
+      - --with-indexer
+      - --with-graphql=0.0.0.0:9125
+    environment:
+      RUST_LOG: warn
+    ports:
+      - "${SUI_RPC_PORT:-9000}:9000"
+      - "${SUI_FAUCET_PORT:-9123}:9123"
+      - "${SUI_GRAPHQL_PORT:-9125}:9125"
+    # Healthy once the node, the faucet and GraphQL all answer.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl -sf http://127.0.0.1:9000/health >/dev/null
+          && curl -sf http://127.0.0.1:9123/ >/dev/null
+          && curl -sf -X POST -H 'content-type: application/json'
+          -d '{"query":"{ chainIdentifier }"}' http://127.0.0.1:9125/graphql >/dev/null
+      interval: 3s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+  # Publishes the mocks and quilt_relay, mints a GatewayCap for a new sealer
+  # key, and writes deploy/localnet/deployment.json. Exits when done.
+  move-publish:
+    <<: *sui-image
+    depends_on:
+      sui:
+        condition: service_healthy
+    entrypoint: ["/move/scripts/publish-localnet.sh"]
+    environment:
+      SUI_RPC_URL: http://sui:9000
+      SUI_FAUCET_URL: http://sui:9123
+      SUI_GRAPHQL_URL: http://sui:9125/graphql
+      HOST_RPC_URL: http://localhost:${SUI_RPC_PORT:-9000}
+      HOST_FAUCET_URL: http://localhost:${SUI_FAUCET_PORT:-9123}
+      HOST_GRAPHQL_URL: http://localhost:${SUI_GRAPHQL_PORT:-9125}/graphql
+      MOVE_DIR: /move
+      DEPLOY_DIR: /deploy
+    volumes:
+      - ./:/move:ro
+      - ../deploy/localnet:/deploy
+      - move-git-cache:/root/.move
+    restart: "no"
+
+  # On-chain checks of the current deployment. Not started by default. It has
+  # no depends_on on purpose: `run` would restart the chain and republish,
+  # changing every ID under running services. Run it after `up`:
+  #   docker compose run --rm move-smoke
+  move-smoke:
+    <<: *sui-image
+    profiles: ["smoke"]
+    entrypoint: ["/move/scripts/smoke-localnet.sh"]
+    environment:
+      SUI_RPC_URL: http://sui:9000
+      SUI_FAUCET_URL: http://sui:9123
+      SUI_GRAPHQL_URL: http://sui:9125/graphql
+      DEPLOY_DIR: /deploy
+    volumes:
+      - ./:/move:ro
+      - ../deploy/localnet:/deploy:ro
+    restart: "no"
+
+volumes:
+  move-git-cache:

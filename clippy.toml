@@ -1,0 +1,4 @@
+# Clippy configuration
+disallowed-methods = []
+disallowed-types = []
+too-many-arguments-threshold = 8

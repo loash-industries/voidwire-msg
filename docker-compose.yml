@@ -1,0 +1,17 @@
+# Quilt Relay local stack.
+#
+# Each part of the repo owns its own compose file, and this file only
+# includes them, so nobody edits someone else's services. Add your file's
+# line here once it exists: Compose refuses an include that's missing.
+#
+#   docker compose up -d              # localnet, package, then everything else
+#   docker compose run --rm move-smoke
+#   docker compose down -v
+name: quilt-relay
+
+include:
+  - move/compose.yml          # Sui localnet and the Move package (move/README.md)
+  - crates/server/compose.yml   # gateway: postgres and the relay server, unanchored dev mode
+  - crates/server/compose.localnet.yml  # gateway anchored on the localnet chain, on :8081
+  - crates/server/compose.testnet.yml   # gateway anchored on Sui testnet, on :8082 (--profile testnet)
+  # The SDK has no service here: its dapp runs on the host against :8080.

@@ -1,0 +1,37 @@
+# Anchored gateway on a local Sui chain (move/compose.yml), started by
+# crates/server/compose.localnet.yml.
+#
+# Package, cap, Walrus package and GraphQL URL come from the deployment file
+# move-publish writes ($QUILT_RELAY_DEPLOYMENT=/deploy/deployment.json), and
+# the sealer key from /deploy/sealer.key. That file has walrus_mock: true, so
+# [walrus] mode becomes "localnet": quilt bytes go to Walrus testnet through
+# the public publisher, and the sealer mints a mock Blob with the same blob ID
+# on the local chain to announce. Readers fetch quilts from the testnet
+# aggregator and read QuiltSealed events from localnet.
+
+[gateway]
+network = "localnet"
+max_wait = "1m"
+retention_epochs = 1
+directory_interval = "1h"
+dir_buckets = 1
+feed_retention = "2h"
+roles = ["ingest", "live", "seal", "index"]
+
+[limits]
+messages_per_minute_per_address = 120
+bytes_per_day_per_address = 50000000
+
+[sui]
+sealer_key_file = "/deploy/sealer.key"
+thread_cache = "2s"
+
+[dev]
+# The local chain is regenerated whenever `sui` restarts; the relay's data
+# then belongs to a chain that's gone, and is deleted on startup.
+reset_on_new_chain = true
+
+[http]
+listen = "0.0.0.0:8080"
+public_url = "http://localhost:8081"
+cors_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]

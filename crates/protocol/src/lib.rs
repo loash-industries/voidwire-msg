@@ -1,0 +1,80 @@
+//! Quilt Relay protocol, spec section 5 (Draft v0.4): BCS types, records,
+//! digests and domain separators, delegation texts, the Bloom filter and the
+//! quilt column planner. No I/O and no async, so the gateway, the conformance
+//! suite and test-vector generation can all share it.
+
+pub mod auth;
+pub mod bcs;
+pub mod bloom;
+pub mod encoding;
+pub mod hash;
+pub mod names;
+pub mod planner;
+pub mod record;
+pub mod types;
+
+pub use bcs::Bcs;
+pub use types::*;
+
+/// Envelope version this implementation reads and accepts.
+pub const ENVELOPE_VERSION: u16 = 1;
+/// `RequestAuth` version this implementation accepts.
+pub const REQUEST_AUTH_VERSION: u16 = 1;
+/// `Delegation` and `SealDelegation` version.
+pub const DELEGATION_VERSION: u16 = 1;
+/// The frozen `/v1/info` protocol field.
+pub const PROTOCOL_NAME: &str = "quilt-relay";
+/// The frozen WebSocket subprotocol.
+pub const WS_SUBPROTOCOL: &str = "quilt-relay.v1";
+/// The frozen feed subject prefix.
+pub const FEED_PREFIX: &str = "quilt-relay.v1";
+
+/// Feed subjects in NATS subject syntax (spec 7.2).
+pub mod subjects {
+    use super::{encoding::hex0x, Address, FEED_PREFIX};
+
+    pub fn thread_msg(gateway: &Address, thread_id: &Address) -> String {
+        format!(
+            "{FEED_PREFIX}.{}.thread.{}.msg",
+            hex0x(gateway),
+            hex0x(thread_id)
+        )
+    }
+    pub fn thread_sealed(gateway: &Address, thread_id: &Address) -> String {
+        format!(
+            "{FEED_PREFIX}.{}.thread.{}.sealed",
+            hex0x(gateway),
+            hex0x(thread_id)
+        )
+    }
+    pub fn quilt(gateway: &Address) -> String {
+        format!("{FEED_PREFIX}.{}.quilt", hex0x(gateway))
+    }
+
+    /// NATS subject matching: `*` matches one token, `>` the rest (at least one).
+    pub fn matches(pattern: &str, subject: &str) -> bool {
+        let mut p = pattern.split('.');
+        let mut s = subject.split('.');
+        loop {
+            match (p.next(), s.next()) {
+                (Some(">"), Some(_)) => return true,
+                (Some("*"), Some(_)) => {}
+                (Some(a), Some(b)) if a == b => {}
+                (None, None) => return true,
+                _ => return false,
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn subject_matching() {
+        let s = "quilt-relay.v1.0xab.thread.0xcd.msg";
+        assert!(matches("quilt-relay.v1.0xab.>", s));
+        assert!(matches("quilt-relay.v1.*.thread.0xcd.>", s));
+        assert!(!matches("quilt-relay.v1.*.thread.0xce.>", s));
+        assert!(!matches("quilt-relay.v1.0xab", s));
+        assert!(!matches("quilt-relay.v1.0xab.thread.0xcd.msg.>", s));
+        assert!(matches(s, s));
+    }
+}

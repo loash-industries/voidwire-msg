@@ -1,0 +1,28 @@
+[package]
+name = "quilt-chain"
+description = "Sui and Walrus adapters for the Quilt Relay gateway: Sui GraphQL, transaction building and signing, the Walrus publisher API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Sui is reached over its public GraphQL API and Walrus over the publisher's
+# HTTP API, so this crate needs only an HTTPS client and JSON, not the Sui or
+# Walrus SDK crates. TLS uses rustls with ring and bundled webpki roots: no
+# aws-lc build, no OS certificate store needed in the container.
+[dependencies]
+quilt-protocol = { workspace = true }
+bytes = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["client-legacy", "http1", "tokio"] }
+hyper-rustls = { workspace = true, features = ["http1", "tls12", "ring", "webpki-roots"] }
+ring = { workspace = true, features = ["std"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

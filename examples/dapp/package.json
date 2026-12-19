@@ -1,0 +1,27 @@
+{
+  "name": "@quilt-relay/dapp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Quilt Relay demo dapp: two burner accounts, channels, threads, attachments and live delivery",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@bokuweb/zstd-wasm": "^0.0.28",
+    "@mysten/sui": "^3.2.0",
+    "@quilt-relay/sdk": "*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.4"
+  }
+}

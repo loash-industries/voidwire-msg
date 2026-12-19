@@ -1,0 +1,51 @@
+# Gateway: Postgres and the relay server, in unanchored dev mode
+# (config/dev.toml): any thread is homed here, signatures are checked,
+# quilts are stored on Walrus testnet through the public publisher.
+#
+#   docker compose -f crates/server/compose.yml up -d --build
+#   curl localhost:8080/v1/info
+#
+# Postgres is also published on 127.0.0.1:5433 for `cargo run -- serve`.
+services:
+  relay-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: quilt
+      POSTGRES_PASSWORD: quilt
+      POSTGRES_DB: quilt_relay
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - relay-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quilt -d quilt_relay"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  relay:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      # rust-observability is a private git dependency (see the Dockerfile):
+      # GIT_AUTH_TOKEN=$(gh auth token) docker compose up --build
+      secrets:
+        - GIT_AUTH_TOKEN
+    image: quilt-relay:dev
+    environment:
+      DATABASE_URL: postgres://quilt:quilt@relay-postgres:5432/quilt_relay
+      QUILT_RELAY_CONFIG: /etc/quilt-relay/dev.toml
+      RUST_LOG: ${RUST_LOG:-info}
+      LOG_PRETTY_PRINT: "true"
+    ports:
+      - "8080:8080"
+    depends_on:
+      relay-postgres:
+        condition: service_healthy
+
+volumes:
+  relay-pgdata:
+
+secrets:
+  GIT_AUTH_TOKEN:
+    environment: GIT_AUTH_TOKEN

@@ -1,0 +1,268 @@
+//! Envelope and request authentication (spec 5.2, 7.2).
+//!
+//! Delegations are checked once and cached by their bytes until they
+//! expire: a wallet signature may need a GraphQL call (zkLogin, multisig),
+//! and a session sends many messages under one delegation.
+
+use crate::error::ApiError;
+use quilt_chain::graphql::Sui;
+use quilt_chain::verify;
+use quilt_protocol::auth::{delegation_text, seal_session_expiry_ms, seal_session_message};
+use quilt_protocol::bcs::Bcs;
+use quilt_protocol::encoding::{from_b64url, hex0x};
+use quilt_protocol::hash::{blake2b256, request_signing_digest};
+use quilt_protocol::names::known;
+use quilt_protocol::{
+    Address, Delegation, Digest, EnvelopeBytes, RequestAuth, SealDelegation, SessionAuth,
+    WalletAuth, REQUEST_AUTH_VERSION,
+};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// A `session` delegation lasts at most 7 days (spec 5.2).
+const MAX_SESSION_MS: u64 = 7 * 86_400_000;
+/// Request auth window (spec 7.2).
+pub const REQUEST_WINDOW_MS: u64 = 60_000;
+
+#[derive(Debug, Clone)]
+pub struct Verified {
+    pub sender: Address,
+    pub session_key: Vec<u8>,
+    pub expires_at_ms: u64,
+}
+
+pub struct Verifier {
+    sui: Sui,
+    original_package_id: Address,
+    /// Unanchored dev gateways without a package accept Seal sessions made
+    /// for any package.
+    check_package: bool,
+    clock_skew_ms: u64,
+    cache: Mutex<HashMap<Digest, Verified>>,
+}
+
+fn wallet_error(e: quilt_chain::Error) -> ApiError {
+    match e {
+        quilt_chain::Error::Unsupported(m) => ApiError::unsupported(m),
+        e => ApiError::upstream(e),
+    }
+}
+
+impl Verifier {
+    pub fn new(
+        sui: Sui,
+        original_package_id: Address,
+        check_package: bool,
+        clock_skew_ms: u64,
+    ) -> Self {
+        Self {
+            sui,
+            original_package_id,
+            check_package,
+            clock_skew_ms,
+            cache: Mutex::default(),
+        }
+    }
+
+    /// Checks a `seal-session` or `session` delegation and returns its sender
+    /// and session key.
+    pub async fn delegation(
+        &self,
+        auth_type: &str,
+        bytes: &[u8],
+        now: u64,
+    ) -> Result<Verified, ApiError> {
+        let key = blake2b256(&[auth_type.as_bytes(), &[0], bytes]);
+        if let Some(v) = self.cache.lock().unwrap().get(&key) {
+            if v.expires_at_ms > now {
+                return Ok(v.clone());
+            }
+        }
+        let (sender, pk, expires, message, wallet_sig) = match auth_type {
+            known::AUTH_SEAL_SESSION => {
+                let d = SealDelegation::from_bcs(bytes)
+                    .map_err(|e| ApiError::malformed(format!("seal-session delegation: {e}")))?;
+                if d.version != 1 {
+                    return Err(ApiError::unsupported(format!(
+                        "seal-session delegation version {}",
+                        d.version
+                    )));
+                }
+                if d.session_key_scheme != known::SCHEME_ED25519 {
+                    return Err(ApiError::unsupported(format!(
+                        "session key scheme {:?}",
+                        d.session_key_scheme
+                    )));
+                }
+                if self.check_package && d.package_id != self.original_package_id {
+                    return Err(ApiError::bad_signature(format!(
+                        "Seal session is for package {}, not {}",
+                        hex0x(&d.package_id),
+                        hex0x(&self.original_package_id)
+                    )));
+                }
+                if d.creation_time_ms > now + self.clock_skew_ms {
+                    return Err(ApiError::expired(
+                        "seal-session delegation starts in the future",
+                    ));
+                }
+                (
+                    d.sender,
+                    d.session_public_key.clone(),
+                    seal_session_expiry_ms(&d),
+                    seal_session_message(&d),
+                    d.wallet_signature,
+                )
+            }
+            known::AUTH_SESSION => {
+                let d = Delegation::from_bcs(bytes)
+                    .map_err(|e| ApiError::malformed(format!("session delegation: {e}")))?;
+                if d.version != 1 {
+                    return Err(ApiError::unsupported(format!(
+                        "session delegation version {}",
+                        d.version
+                    )));
+                }
+                if d.session_key_scheme != known::SCHEME_ED25519 {
+                    return Err(ApiError::unsupported(format!(
+                        "session key scheme {:?}",
+                        d.session_key_scheme
+                    )));
+                }
+                if self.check_package && d.package_id != self.original_package_id {
+                    return Err(ApiError::bad_signature(format!(
+                        "session delegation is for package {}, not {}",
+                        hex0x(&d.package_id),
+                        hex0x(&self.original_package_id)
+                    )));
+                }
+                if d.expires_at_ms > now + MAX_SESSION_MS + self.clock_skew_ms {
+                    return Err(ApiError::expired("session delegations last at most 7 days"));
+                }
+                (
+                    d.sender,
+                    d.session_public_key.clone(),
+                    d.expires_at_ms,
+                    delegation_text(&d),
+                    d.wallet_signature,
+                )
+            }
+            other => return Err(ApiError::unsupported(format!("auth type {other:?}"))),
+        };
+        if pk.len() != 32 {
+            return Err(ApiError::malformed("an ed25519 session key is 32 bytes"));
+        }
+        if expires <= now {
+            return Err(ApiError::expired("delegation expired"));
+        }
+        if !verify::personal_message(Some(&self.sui), &sender, message.as_bytes(), &wallet_sig)
+            .await
+            .map_err(wallet_error)?
+        {
+            return Err(ApiError::bad_signature(
+                "bad wallet signature on the delegation",
+            ));
+        }
+        let v = Verified {
+            sender,
+            session_key: pk,
+            expires_at_ms: expires,
+        };
+        let mut cache = self.cache.lock().unwrap();
+        if cache.len() > 100_000 {
+            cache.retain(|_, v| v.expires_at_ms > now);
+        }
+        cache.insert(key, v.clone());
+        Ok(v)
+    }
+
+    /// Checks the envelope's signature, and its delegation if it has one.
+    pub async fn envelope(&self, e: &EnvelopeBytes, now: u64) -> Result<(), ApiError> {
+        let env = &e.envelope;
+        let digest = e.signing_digest();
+        match env.auth.kind.as_str() {
+            known::AUTH_SEAL_SESSION | known::AUTH_SESSION => {
+                let a = SessionAuth::from_bcs(&env.auth.data)
+                    .map_err(|x| ApiError::malformed(format!("auth data: {x}")))?;
+                let v = self.delegation(&env.auth.kind, &a.delegation, now).await?;
+                if v.sender != env.sender {
+                    return Err(ApiError::bad_signature("delegation is for another sender"));
+                }
+                if env.created_at_ms >= v.expires_at_ms {
+                    return Err(ApiError::expired(
+                        "message created after its delegation expired",
+                    ));
+                }
+                if !verify::ed25519(&v.session_key, &digest, &a.signature) {
+                    return Err(ApiError::bad_signature("bad session key signature"));
+                }
+                Ok(())
+            }
+            known::AUTH_WALLET => {
+                let a = WalletAuth::from_bcs(&env.auth.data)
+                    .map_err(|x| ApiError::malformed(format!("auth data: {x}")))?;
+                if verify::personal_message(Some(&self.sui), &env.sender, &digest, &a.signature)
+                    .await
+                    .map_err(wallet_error)?
+                {
+                    Ok(())
+                } else {
+                    Err(ApiError::bad_signature("bad wallet signature"))
+                }
+            }
+            other => Err(ApiError::unsupported(format!("auth type {other:?}"))),
+        }
+    }
+
+    /// Checks a `Quilt-Auth` header and returns the sender. `path` is the
+    /// path and query exactly as sent.
+    pub async fn request(
+        &self,
+        header: &str,
+        gateway: &Address,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        now: u64,
+    ) -> Result<Address, ApiError> {
+        let bytes = from_b64url(header.trim())
+            .map_err(|_| ApiError::malformed("Quilt-Auth is not base64url"))?;
+        if bytes.len() >= 2 && u16::from_le_bytes([bytes[0], bytes[1]]) != REQUEST_AUTH_VERSION {
+            return Err(ApiError::unsupported(format!(
+                "request auth version {}",
+                u16::from_le_bytes([bytes[0], bytes[1]])
+            )));
+        }
+        let a = RequestAuth::from_bcs(&bytes)
+            .map_err(|e| ApiError::malformed(format!("Quilt-Auth: {e}")))?;
+        if a.gateway != *gateway {
+            return Err(ApiError::bad_signature(format!(
+                "request is for gateway {}",
+                hex0x(&a.gateway)
+            )));
+        }
+        if a.method != method || a.path != path {
+            return Err(ApiError::bad_signature(format!(
+                "request auth is for {} {}, not {method} {path}",
+                a.method, a.path
+            )));
+        }
+        if a.body_digest != blake2b256(&[body]) {
+            return Err(ApiError::bad_signature("body digest doesn't match"));
+        }
+        if a.issued_at_ms.abs_diff(now) > REQUEST_WINDOW_MS {
+            return Err(ApiError::expired(
+                "request auth issued more than 60 seconds from the gateway's clock",
+            ));
+        }
+        let v = self.delegation(&a.auth_type, &a.delegation, now).await?;
+        if !verify::ed25519(
+            &v.session_key,
+            &request_signing_digest(&a.signed_bytes()),
+            &a.signature,
+        ) {
+            return Err(ApiError::bad_signature("bad request signature"));
+        }
+        Ok(v.sender)
+    }
+}

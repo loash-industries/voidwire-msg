@@ -1,0 +1,13 @@
+[package]
+name = "quilt-protocol"
+description = "Quilt Relay protocol types (spec section 5): BCS records, digests, tags, Bloom filter and quilt planner. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+blake2 = { workspace = true }
+
+[dev-dependencies]
+ring = { workspace = true }

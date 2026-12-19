@@ -1,6 +1,8 @@
 {
-  "note": "Test keys for this example only. In a real deployment DEKs come from Seal and never leave the client, and GatewayCaps and threads are read from Sui.",
+  "note": "Test keys for this example only. In a real deployment DEKs come from Seal and never leave the client, and GatewayCaps and threads are read from Sui. quilt_announced_at_ms is QuiltSealed.announced_at_ms. Each member has the periods a members thread keeps on its Thread object. For the OU thread they stand in for the OU board, which a real client reads from Armature.",
+  "package_id": "0x01ec4f69184a8110fade0d5bea3b20457618cc3d5dc2666211bf215280bed488",
   "quilt_blob_id": "0x75025621bef2b9aaf1b5f2ca006dba82106445ff228f2a81754948e0f8baf00d",
+  "quilt_announced_at_ms": "1797663840000",
   "gateways": {
     "0xf05b656bf1b1a6633128830a93b587be95d1fc82b793db6e928ba9a86f39f36e": {
       "quilt_seq": "42",
@@ -18,15 +20,30 @@
       "members": [
         {
           "address": "0xd5dd15a2b295ccbb32af468c981e8db96e92e48230c3730cdd5af2fdb2575cba",
-          "added_at_ms": "1797534000000"
+          "periods": [
+            {
+              "added_at_ms": "1797534000000",
+              "removed_at_ms": null
+            }
+          ]
         },
         {
           "address": "0x58633264639407cc4790c54cf1a1f00f34c417aacc9a411b664dc6d37619bb6e",
-          "added_at_ms": "1797534000000"
+          "periods": [
+            {
+              "added_at_ms": "1797534000000",
+              "removed_at_ms": null
+            }
+          ]
         },
         {
           "address": "0xa5433e81ace3c8f02bd840af70d684af4727fb82d9e804c63b20631f2c89b59e",
-          "added_at_ms": "1797534000000"
+          "periods": [
+            {
+              "added_at_ms": "1797534000000",
+              "removed_at_ms": null
+            }
+          ]
         }
       ],
       "gateways": [
@@ -42,11 +59,21 @@
       "members": [
         {
           "address": "0xd5dd15a2b295ccbb32af468c981e8db96e92e48230c3730cdd5af2fdb2575cba",
-          "added_at_ms": "1797534000000"
+          "periods": [
+            {
+              "added_at_ms": "1797534000000",
+              "removed_at_ms": null
+            }
+          ]
         },
         {
           "address": "0x58633264639407cc4790c54cf1a1f00f34c417aacc9a411b664dc6d37619bb6e",
-          "added_at_ms": "1797534000000"
+          "periods": [
+            {
+              "added_at_ms": "1797534000000",
+              "removed_at_ms": null
+            }
+          ]
         }
       ],
       "gateways": [

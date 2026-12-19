@@ -1,0 +1,24 @@
+[package]
+name = "quilt_relay"
+edition = "2024"
+
+# Build environments:
+# - testnet, mainnet: implicit. Real Walrus. On testnet, Armature links to its
+#   published package through the interface in mocks/armature, whose
+#   Published.toml names it.
+# - localnet: a build env only, used with `sui client test-publish` (see
+#   scripts/publish-localnet.sh). Walrus and Armature are the mocks in mocks/.
+#   The chain ID here is a placeholder; test-publish takes the real one from
+#   its pubfile.
+[environments]
+localnet = "00000000"
+
+[dependencies]
+walrus = { git = "https://github.com/MystenLabs/walrus.git", subdir = "testnet-contracts/walrus", rev = "17849f4023fa89c4aff523741cc1c90dcf49765e" }
+armature = { local = "mocks/armature" }
+
+[dep-replacements.mainnet]
+walrus = { git = "https://github.com/MystenLabs/walrus.git", subdir = "mainnet-contracts/walrus", rev = "17849f4023fa89c4aff523741cc1c90dcf49765e" }
+
+[dep-replacements.localnet]
+walrus = { local = "mocks/walrus" }

@@ -1,0 +1,29 @@
+# Anchored gateway on Sui testnet, run on your machine by
+# crates/server/compose.testnet.yml and served at http://localhost:8082.
+#
+# Package, GatewayCap, Walrus package and GraphQL URL come from
+# deploy/testnet/deployment.json ($QUILT_RELAY_DEPLOYMENT=/deploy/deployment.json),
+# and the sealer key from deploy/testnet/sealer.key. Quilts go to Walrus
+# testnet through the public publisher, which pays for storage. The sealer
+# pays gas for announcements, so keep a little testnet SUI on it.
+#
+# It's config/testnet.toml with a shorter max_wait, so a message is sealed
+# within 10 minutes and you can watch it happen. Only one process may use
+# the cap at a time.
+
+[gateway]
+network = "testnet"
+max_wait = "10m"
+retention_epochs = 26
+directory_interval = "24h"
+dir_buckets = 1
+feed_retention = "2h"
+roles = ["ingest", "live", "seal", "index"]
+
+[sui]
+sealer_key_file = "/deploy/sealer.key"
+
+[http]
+listen = "0.0.0.0:8080"
+public_url = "http://localhost:8082"
+cors_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]

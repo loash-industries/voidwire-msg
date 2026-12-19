@@ -1,5 +1,5 @@
 // Reads the example quilt the way a client does after fetching patches from
-// Walrus: parse ~meta, test the filter, pick the user's threads, then verify,
+// Walrus: parse quilt.meta, test the filter, pick the user's threads, then verify,
 // decrypt and decompress each message and order it by (term, seq).
 //
 //   npm run read -- bob        every message bob can read in this quilt
@@ -12,22 +12,28 @@ import { zstdDecompressSync } from 'node:zlib';
 import { bcs } from '@mysten/bcs';
 import * as P from './protocol.ts';
 
-type ThreadKeys = { thread_id: string; dek_v0: string; members: { address: string; added_at_ms: string }[]; gateways: { gateway: string }[] };
+type ThreadKeys = { thread_id: string; dek_v0: string; members: { address: string; periods: { added_at_ms: string; removed_at_ms: string | null }[] }[]; gateways: { gateway: string; started_at_ms: string }[] };
 type GatewayObj = { quilt_seq: string; head: string };
+
+const DAY = 24n * 3600_000n;      // the longest gap readers allow between receipt and announcement (spec 5.5)
+const SKEW = 5n * 60_000n;        // envelope clock skew, and how long an old term stays open (spec 5.2, 5.12)
+const MAX_CONTENT = 64 * 1024;    // content limit once decompressed (spec 5.3)
 
 const dir = new URL('./out/quilt-42/', import.meta.url).pathname;
 const keys = JSON.parse(readFileSync(new URL('./out/keys.json', import.meta.url), 'utf8'));
 const gateways: Record<string, GatewayObj> = keys.gateways; // in a real client: GatewayCaps read from Sui by gateway ID
+const announcedAt = BigInt(keys.quilt_announced_at_ms);     // in a real client: QuiltSealed.announced_at_ms
 const [user = 'bob', onlyThread] = process.argv.slice(2);
 const me = P.fromHex(keys.users[user]);
 const patch = (id: string) => new Uint8Array(readFileSync(`${dir}${id}.bin`));
 const b = (x: Iterable<number>) => new Uint8Array(x);
 const bcsLen = (schema: any, value: any) => schema.serialize(value).toBytes().length;
 
-// 1. ~meta: which threads are in this quilt, and is anything here for me?
+// 1. quilt.meta: which threads are in this quilt, and is anything here for me?
 //    A newer meta version would still decode up to the end of its link prefix (spec 5.9).
-const metaRec = P.decodeRecord(patch('~meta'));
-const meta = metaRec.value ?? P.QuiltMetaLink.parse(b(P.Record.parse(patch('~meta')).data));
+//    A client that has the QuiltSealed event also checks that quilt.meta agrees with it (spec 5.8).
+const metaRec = P.decodeRecord(patch(P.META_PATCH));
+const meta = metaRec.value ?? P.QuiltMetaLink.parse(b(P.Record.parse(patch(P.META_PATCH)).data));
 console.log(`quilt ${meta.quilt_seq}, gateway ${P.hex(b(meta.gateway)).slice(0, 12)}…, ${meta.message_count} messages, prev ${P.hex(b(meta.prev_blob_id!)).slice(0, 18)}…`);
 if (meta.filter?.type === 'bloom') {
   const f = P.BloomFilter.parse(b(meta.filter.data));
@@ -51,7 +57,8 @@ for (const [name, t] of mine) {
   if (gateways[termGateway].head !== keys.quilt_blob_id) throw new Error('quilt not announced by the term\'s gateway');
   console.log(`\n# ${name} (${t.thread_id.slice(0, 18)}…) term ${entry.term}, seq ${entry.first_seq}..${entry.last_seq}, home gateway history: ${t.gateways.map((g) => g.gateway.slice(0, 10) + '…').join(' → ')}`);
   console.log(`  previous quilt for this thread: ${entry.prev_blob_id ? P.hex(b(entry.prev_blob_id)).slice(0, 18) + '…' : 'none'}`);
-  const rows = entry.msg_ids.map((id: number[], i: number) => read(b(id), t, termGateway, entry.term, BigInt(entry.first_seq) + BigInt(i))).sort((x: any, y: any) => x.term - y.term || Number(x.seq - y.seq));
+  // Each message sits in a pack, at the slot the thread entry gives (spec 5.6).
+  const rows = entry.msg_ids.map((id: number[], i: number) => read(b(id), entry.slots[i], t, termGateway, entry.term, BigInt(entry.first_seq) + BigInt(i))).sort((x: any, y: any) => x.term - y.term || Number(x.seq - y.seq));
   let expect = { term: entry.term, seq: BigInt(entry.first_seq) };
   for (const r of rows) {
     if (r.term === expect.term && r.seq !== expect.seq) console.log(`  !! gap: ${expect.term}.${expect.seq} missing`);
@@ -60,8 +67,12 @@ for (const [name, t] of mine) {
   }
 }
 
-function read(msgId: Uint8Array, t: ThreadKeys, termGateway: string, entryTerm: number, entrySeq: bigint) {
-  const rec = P.decodeRecord(patch(P.patchName(msgId)));
+function read(msgId: Uint8Array, slot: { pack: number; index: number }, t: ThreadKeys, termGateway: string, entryTerm: number, entrySeq: bigint) {
+  const pack = P.decodeRecord(patch(P.packName(slot.pack)));
+  if (pack.unknown || pack.type !== 'pack') throw new Error(`not a pack record: ${pack.type}/${pack.version}`);
+  const inPack = pack.value.messages[slot.index];
+  if (!inPack) throw new Error(`no message at slot ${slot.pack}.${slot.index}`);
+  const rec = P.decodeRecord(b(inPack));
   if (rec.unknown || rec.type !== 'message') throw new Error(`not a message record: ${rec.type}/${rec.version}`);
   const sm = rec.value, envBytes = b(sm.envelope);
 
@@ -69,39 +80,62 @@ function read(msgId: Uint8Array, t: ThreadKeys, termGateway: string, entryTerm: 
   // object and with the quilt's ThreadEntry, which the gateway's cap announced.
   const term = sm.term, seq = BigInt(sm.seq);
   if (P.hex(b(sm.gateway)) !== termGateway) throw new Error(`stored by a gateway the thread didn't name for term ${term}`);
-  if (term !== entryTerm || seq !== entrySeq) throw new Error('position disagrees with ~meta');
+  if (term !== entryTerm || seq !== entrySeq) throw new Error('position disagrees with quilt.meta');
+
+  // Time (spec 5.5). received_at_ms is the gateway's word, so it has to sit inside the quilt's
+  // window, and the effective time is never more than 24 hours before the announcement on Sui.
+  const received = BigInt(sm.received_at_ms);
+  if (received < BigInt(meta.first_received_ms) || received > BigInt(meta.last_received_ms)) throw new Error('received_at_ms is outside the quilt\'s window');
+  const effective = received > announcedAt - DAY ? received : announcedAt - DAY;
+  // The term must still have been open: it closes 5 minutes after the next term starts (spec 5.12).
+  const nextTerm = t.gateways[term + 1];
+  if (nextTerm && effective > BigInt(nextTerm.started_at_ms) + SKEW) throw new Error(`term ${term} had closed`);
 
   // From here on, anything this reader doesn't understand is shown as
   // unsupported in its place, ordered by its stored position (spec 5.9).
   const row = (line: string, from = '?', at = '??:??') => ({ term, seq, at, from, line });
+  // Every envelope version starts with version, gateway and msg_id, so these two checks
+  // run even on a version this reader can't decode.
+  const pre = P.EnvelopePrefix.parse(envBytes);
+  if (P.hex(b(pre.gateway)) !== termGateway) throw new Error('envelope names a different gateway than the one that stored it');
+  if (P.hex(b(pre.msg_id)) !== P.hex(msgId)) throw new Error('wrong message');
+  if (pre.version !== 1) return row(`(unsupported envelope version ${pre.version}, update the app)`);
   const e = P.Envelope.parse(envBytes);
-  if (e.version !== 1) return row(`(unsupported envelope version ${e.version}, update the app)`);
-  if (P.hex(b(e.gateway)) !== termGateway) throw new Error('envelope names a different gateway than the one that stored it');
-  if (P.hex(b(e.msg_id)) !== P.hex(msgId) || P.hex(b(e.thread_id)) !== t.thread_id) throw new Error('wrong message or thread');
+  if (P.hex(b(e.thread_id)) !== t.thread_id) throw new Error('wrong thread');
+  const created = BigInt(e.created_at_ms);
+  if (created > received + SKEW || created < received - SKEW) throw new Error('created_at_ms and received_at_ms are more than 5 minutes apart');
   if (e.ext.some((x: any) => x.critical)) return row('(unsupported critical header extension, update the app)');
 
   // Envelope signature: session key over everything before auth, then the wallet-signed delegation.
   if (e.auth.type !== 'session') return row(`(unsupported auth type ${e.auth.type})`);
   const s = P.SessionAuth.parse(b(e.auth.data));
   const pd = P.Delegation.parse(b(s.delegation));
-  const d = { ...pd, sender: b(pd.sender), session_public_key: b(pd.session_public_key), expires_at_ms: BigInt(pd.expires_at_ms) };
+  const d = { ...pd, sender: b(pd.sender), package_id: b(pd.package_id), session_public_key: b(pd.session_public_key), expires_at_ms: BigInt(pd.expires_at_ms) };
   if (d.version !== 1 || d.session_key_scheme !== 'ed25519') return row('(unsupported delegation, update the app)');
-  if (P.hex(d.sender) !== P.hex(b(e.sender)) || BigInt(e.created_at_ms) >= d.expires_at_ms) throw new Error('bad delegation');
+  // The delegation names the shared package, so one signed on another network is refused (spec 5.2).
+  if (P.hex(d.package_id) !== keys.package_id) throw new Error('delegation is for another package');
+  // It must not have expired when the sender signed, or by the message's effective time.
+  if (P.hex(d.sender) !== P.hex(b(e.sender)) || created >= d.expires_at_ms || effective >= d.expires_at_ms) throw new Error('bad delegation');
   if (!P.suiPersonalVerify(d.sender, P.delegationText(d), b(d.wallet_signature))) throw new Error('bad wallet signature');
   const unsigned = envBytes.subarray(0, envBytes.length - bcsLen(P.Auth, e.auth));
   if (!P.ed25519Verify(d.session_public_key, P.h256(P.domain('envelope'), unsigned), b(s.signature))) throw new Error('bad envelope signature');
-  // Membership when the gateway received it (spec 8.2): in a real client, the Thread's
-  // members table, and its MembersChanged events if the sender has since left.
+  // Membership at the effective time (spec 8.2). A members thread keeps every member's periods
+  // on the Thread object, so this needs no events. An OU thread asks Armature instead.
   const m = t.members.find((x) => x.address === P.hex(b(e.sender)));
-  if (!m || BigInt(m.added_at_ms) > BigInt(sm.received_at_ms)) throw new Error('sender was not a member when the message was received');
+  const wasMember = m?.periods.some((p) => BigInt(p.added_at_ms) <= effective && (p.removed_at_ms === null || effective < BigInt(p.removed_at_ms)));
+  if (!wasMember) throw new Error('sender was not a member at the message\'s effective time');
   const from = P.hex(b(e.sender)), at = new Date(Number(e.created_at_ms)).toISOString().slice(11, 16);
 
   // Decrypt (AAD = header fields, version through ext, sliced from the stored bytes), then decompress.
   if (e.cipher !== 'aes-256-gcm') return row(`(unsupported cipher ${e.cipher})`, from, at);
   const aad = unsigned.subarray(0, unsigned.length - bcsLen(bcs.byteVector(), b(e.nonce)) - bcsLen(bcs.byteVector(), b(e.ciphertext)));
   let plain = P.open(P.fromHex(t.dek_v0), b(e.nonce), b(e.ciphertext), aad);
-  if (e.compression === 'zstd') plain = new Uint8Array(zstdDecompressSync(plain));
-  else if (e.compression !== 'none') return row(`(unsupported compression ${e.compression})`, from, at);
+  // Content is at most 64 KiB once decompressed, and the reader stops there (spec 5.3).
+  if (e.compression === 'zstd') {
+    try { plain = new Uint8Array(zstdDecompressSync(plain, { maxOutputLength: MAX_CONTENT })); }
+    catch { return row('(content over 64 KiB once decompressed, not shown)', from, at); }
+  } else if (e.compression !== 'none') return row(`(unsupported compression ${e.compression})`, from, at);
+  if (plain.length > MAX_CONTENT) return row('(content over 64 KiB, not shown)', from, at);
   const c = P.Content.parse(plain);
 
   let line: string;
@@ -116,7 +150,7 @@ function read(msgId: Uint8Array, t: ThreadKeys, termGateway: string, entryTerm: 
     line = `(unsupported message kind ${c.kind} v${c.version}, update the app)`;
   }
   // reply_to is in the plaintext envelope (spec 5.2), so it shows even for unsupported kinds.
-  if (e.reply_to) line = `↪ ${P.patchName(b(e.reply_to))}  ${line}`;
+  if (e.reply_to) line = `↪ ${P.b64url(b(e.reply_to))}  ${line}`;
   return row(line, from, at);
 }
 

@@ -1,0 +1,13 @@
+# Where the real `armature_staking` package lives, so builds link to it instead
+# of publishing this stand-in. Values from Armature's own Published.toml (its
+# `live` environment) and checked on testnet on 2026-12-18.
+# There is no localnet entry: on localnet this package is published as is.
+
+[published.testnet]
+chain-id = "4c78adac"
+published-at = "0xdaadaa80a26f772cb0fb9d8ed8ecc1562b70f3382840e8909bb065acba7c8ed7"
+original-id = "0xdaadaa80a26f772cb0fb9d8ed8ecc1562b70f3382840e8909bb065acba7c8ed7"
+version = 1
+toolchain-version = "1.86.0"
+build-config = { flavor = "sui", edition = "2024" }
+upgrade-capability = "0x25a642adb27f34028fc2d194949a504c1899a22f42e0412bd74bb346657bb0c0"

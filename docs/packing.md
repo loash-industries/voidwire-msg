@@ -21,10 +21,10 @@ flowchart TD
   end
 
   subgraph R["Home gateway ingest"]
-    R0["Check envelope names this gateway<br/>and it is the thread's home"] --> R1
+    R0["Check envelope names this gateway<br/>answer a resend it already holds"] --> R1
     R1["Verify signature and delegation"] --> R2["Check chunk digests against envelope"]
-    R2 --> R3["Check membership, key version, OU claims"]
-    R3 --> R4["Dedupe on sender + msg_id, quotas, billing"]
+    R2 --> R3["Refuse a msg_id already used<br/>check it is the thread's home"]
+    R3 --> R4["Check membership, key version,<br/>no rotation due, quotas, billing"]
     R4 --> R5["Assign seq in the thread's current term<br/>store position next to envelope"]
     R5 --> R6[("Message queue")]
     R5 --> FEED["Public feed<br/>.msg item"]
@@ -35,16 +35,17 @@ flowchart TD
   FEED -- "WebSocket push,<br/>here or via any gateway following the feed" --> LIVE["Online members"]
 
   subgraph S["Sealer, one per gateway"]
-    S1["Take next bundle in order"] --> S2{"Fits an empty quilt<br/>at symbol size 8?"}
-    S2 -- "no, about 1.5 MB or more" --> S3["Seal it alone in its own quilt<br/>symbol size sized to fit"]
-    S2 -- yes --> S4{"Fits the columns left<br/>in the current quilt?"}
+    S1["Take next bundle in order"] --> S2{"Bigger than max_quilt_bytes<br/>on its own?"}
+    S2 -- "yes, only with a raised bundle limit" --> S3["Close the current quilt first if it holds<br/>the same thread, then seal the bundle alone"]
+    S2 -- no --> S4{"Keeps the quilt under 24 MiB<br/>and 50,000 filter tags?"}
     S4 -- yes --> S5["Add message + chunks together"]
     S5 --> S6{"Oldest message waited 12 h?"}
     S6 -- no --> S1
-    S4 -- no --> S7["Seal current quilt"]
+    S4 -- no --> S7["Freeze the current quilt<br/>this bundle starts the next"]
     S6 -- yes --> S7
-    S7 --> S8["Add ~dir.0 … ~dir.n if a directory is due"]
-    S8 --> S9["Write ~meta: prev_blob_id,<br/>ThreadEntry per thread with its term and prev quilt,<br/>Bloom filter of thread, address, OU tags"]
+    S7 --> S8["Add quilt.dir.0 … quilt.dir.n if a directory is due"]
+    S8 --> SP["Pick the smallest symbol size that fits,<br/>pack messages in arrival order into packs<br/>of one column or 16 KiB"]
+    SP --> S9["Write quilt.meta: prev_blob_id,<br/>ThreadEntry per thread with its term, prev quilt<br/>and each message's slot: pack and index,<br/>Bloom filter of thread, address, OU tags"]
   end
 
   R6 --> S1
@@ -53,7 +54,7 @@ flowchart TD
     W1["Encode QuiltV1<br/>compute blob ID"] --> W2["Sui: register_blob<br/>pays WAL for 26 epochs"]
     W2 --> W3["Upload slivers to storage nodes"]
     W3 --> W4["Sui, one PTB:<br/>certify_blob + announce with GatewayCap<br/>emits QuiltSealed, moves the cap's head"]
-    W4 --> W5["Feed .sealed items: msg_id to QuiltPatchId<br/>outbox entries cleared"]
+    W4 --> W5["Feed .sealed items: msg_id to its pack's<br/>QuiltPatchId and slot<br/>outbox entries cleared"]
   end
 
   S3 --> W1
@@ -63,40 +64,50 @@ flowchart TD
 A few rules hold everything together:
 
 - A bundle is a message and all of its chunks, and it never splits across quilts (5.6).
-- A quilt closes when the next bundle won't fit at the target symbol size, or when its oldest message has waited 12 hours (7.3).
-- Every column in a quilt has the same width, so a big file never goes into a normal quilt. It would widen all 667 columns and multiply the bill (11).
-- A gateway's quilts are certified in order, because each `~meta` names the quilt before it and the `GatewayCap`'s head only moves one link at a time (7.3).
+- Bundles are sealed in the order the gateway accepted them, so a thread's messages in one quilt are one unbroken run of `seq`. A bundle bigger than a whole quilt closes the current quilt first if that quilt holds the same thread (5.6).
+- Messages are packed, many to a patch, in arrival order. A message's slot, its pack and its index in the pack, is in its thread's `ThreadEntry` (5.6).
+- Patch names start with a letter or digit, as Walrus asks: `p` and a number for packs, `m` and the message ID for chunks, and `quilt.` for the two special patches (5.6).
+- A quilt closes when the next bundle would take it past 24 MiB or 50,000 filter tags, or when its oldest message has waited 12 hours (7.3).
+- The symbol size is picked to fit what the quilt holds, and packs widen with the columns, so a quilt bills for its bytes and little more (11).
+- A gateway's quilts are certified in order, because each `quilt.meta` names the quilt before it and the `GatewayCap`'s head only moves one link at a time (7.3).
 - Only a thread's home gateway accepts its messages, so one gateway numbers each term without gaps (5.12).
 
 ## What a sealed quilt looks like
 
 The example quilt has six messages from two threads, one attachment in two chunks, a directory and the manifest. The Walrus SDK sorts patches by identifier, so the order below isn't the order messages arrived in.
 
-| Columns | Patch | Record type | Thread | What it is |
-|---|---|---|---|---|
-| 0 | (quilt index) | | | Patch names and column ranges, written by Walrus |
-| 1 | `HZ49Ex5AhS4SCSI1_--nOg` | `message` | ops | 0.18, bob, reply to 0.17 |
-| 2 to 3 | `Tac5BlEEcf6TdBNl3VI02Q` | `message` | ops | 0.17, alice, zstd-compressed |
-| 4 | `W8qwg4q-t-WYrHqtVni2Vg` | `message` | dm | 1.1, bob |
-| 5 to 6 | `rt13zeo4QvkRVjOEFjyUJA` | `message` | ops | 0.19, carol, with `route.png` |
-| 7 to 13 | `rt13zeo4QvkRVjOEFjyUJA.0` | `chunk` | ops | `route.png` chunk 0 |
-| 14 to 16 | `rt13zeo4QvkRVjOEFjyUJA.1` | `chunk` | ops | `route.png` chunk 1 |
-| 17 | `suF5h_-BXd_lRB_B-P5m3w` | `message` | dm | 1.2, alice, reply to 1.1 |
-| 18 | `yUeCaq3IQR5EprqPwo6g1g` | `message` | ops | 0.20, alice, app-specific kind `com.example.fleet-ping` |
-| 19 | `~dir.0` | `dir` | | Where each thread last appeared, as of quilt 41. This gateway uses one bucket |
-| 20 | `~meta` | `meta` | | Chain links, thread entries and filter |
+| Columns | Patch | Record type | What it is |
+|---|---|---|---|
+| 0 | (quilt index) | | Patch names and column ranges, written by Walrus |
+| 1 to 7 | `mrt13zeo4QvkRVjOEFjyUJA.0` | `chunk` | `route.png` chunk 0, for ops 0.19 |
+| 8 to 10 | `mrt13zeo4QvkRVjOEFjyUJA.1` | `chunk` | `route.png` chunk 1 |
+| 11 to 16 | `p0` | `pack` | All six messages, in the order they were accepted (below) |
+| 17 | `quilt.dir.0` | `dir` | Where each thread last appeared, as of quilt 41. This gateway uses one bucket |
+| 18 | `quilt.meta` | `meta` | Chain links, thread entries with each message's slot, and the filter |
 
-Positions are `term.seq`. The dm thread moved to this gateway from another one, so it's in term 1 (5.12).
+Inside `p0`:
 
-It uses 21 of 667 columns at symbol size 2, so it bills the 63-unit minimum. A full quilt holds about 645 messages at symbol size 8 and bills 69 units.
+| Index | Thread | Position | What it is |
+|---|---|---|---|
+| 0 | ops | 0.17 | alice, zstd-compressed |
+| 1 | ops | 0.18 | bob, reply to 0.17 |
+| 2 | dm | 1.1 | bob |
+| 3 | dm | 1.2 | alice, reply to 1.1 |
+| 4 | ops | 0.19 | carol, with `route.png` |
+| 5 | ops | 0.20 | alice, app-specific kind `com.example.fleet-ping` |
+
+Positions are `term.seq`. The dm thread moved to this gateway from another one, so it's in term 1 (5.12). The ops `ThreadEntry` lists its four messages at slots 0.0, 0.1, 0.4 and 0.5.
+
+It uses 19 of 667 columns at symbol size 2, so it bills the 63-unit minimum. Its six messages fill one pack, which is 16 KiB at most at this size. A full quilt holds about 18,000 messages in about 640 packs, 24 MiB at symbol size 118, and bills 174 units.
 
 Each patch is one `Record`. The record type is a name, and the body is length-prefixed bytes, so a reader skips types and versions it doesn't know (5.9):
 
 ```
 Record { magic: "SM", format: 1, type, version, data }
+  type "pack"     MessagePack { messages: [encoded "message" Record] }
   type "message"  StoredMessage { envelope: bytes, gateway, term, seq, received_at_ms, ext }
   type "chunk"    AttachmentChunk { msg_id, index, nonce, ciphertext }
-  type "meta"     QuiltMeta { gateway, quilt_seq, prev_blob_id, threads: [ThreadEntry], ...  | filter, ext }
+  type "meta"     QuiltMeta { gateway, quilt_seq, prev_blob_id, threads: [ThreadEntry { ..., msg_ids, slots }], ...  | filter, ext }
   type "dir"      Directory { gateway, bucket, bucket_count, as_of_quilt_seq, threads: [DirectoryEntry]  | ext }
                                     ^ link prefix, frozen in every version
 ```
@@ -108,7 +119,7 @@ Each quilt points back to the gateway's quilt before it. Each `ThreadEntry` also
 ```mermaid
 flowchart RL
   HEAD["GatewayCap on Sui<br/>head = quilt 42<br/>directory = quilt 42"]
-  Q42["Quilt 42<br/>~meta, ~dir.0<br/>ops 0.17-0.20<br/>dm 1.1-1.2"]
+  Q42["Quilt 42<br/>quilt.meta, quilt.dir.0<br/>ops 0.17-0.20<br/>dm 1.1-1.2"]
   Q41["Quilt 41<br/>ops 0.9-0.16"]
   Q40["Quilt 40<br/>other threads only"]
   Q39["Quilt 39<br/>ops 0.1-0.8"]

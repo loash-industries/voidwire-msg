@@ -1,15 +1,16 @@
 # What users see
 
-This page lists the messaging experiences a user has in an app built on Quilt Relay, for conversations tied to their own address and to the Armature OUs they belong to. Each section says what the user does, what they see, and what happens underneath. Numbers in brackets point at sections of the [spec](../spec/quilt-relay-spec.md), Draft v0.4.
+This page lists the messaging experiences a user has in an app built on Quilt Relay, for conversations tied to their own address and to the Armature OUs they belong to. Each section says what the user does, what they see, and what happens underneath. Numbers in brackets point at sections of the [spec](../spec/quilt-relay-spec.md), Draft v0.5.
 
-## Two kinds of conversation
+## Three kinds of conversation
 
 | Kind | Who's in it | How access is decided |
 |---|---|---|
 | Direct message or group | A list of addresses kept on the Thread object | The user's address is in that list (6.1) |
 | OU channel | Every governance member of one Armature OU | `ou::is_governance_member`, checked live each time a key is requested (6.1) |
+| Community | A list of addresses, plus the boards of up to 8 Armature OUs | The user's address is in the list, or they're on an attached OU's board right now. Admins choose the addresses and the OUs (6.1) |
 
-A user can be in any number of both. OU channels only work for board-governed OUs. A staked OU can't have one yet, because `is_governance_member` is always false there. Thread scopes can be added in package upgrades, and the planned next one covers OUs governed by delegated voting, where anyone whose voting power meets the OU's threshold is a member (6.1).
+A user can be in any number of each. OU channels only work for board-governed OUs. A staked OU can't have one yet, because `is_governance_member` is always false there. Thread scopes can be added in package upgrades, and the planned next one covers OUs governed by delegated voting, where anyone whose voting power meets the OU's threshold is a member (6.1).
 
 ## 1. Signing in
 
@@ -37,7 +38,7 @@ Unread counts come from comparing the newest sequence number in each conversatio
 
 - Opening a conversation shows the newest 50 messages. Scrolling up loads earlier pages (8.2). Recent pages come from the conversation's gateway, or from any other gateway the app prefers. Older ones come from Walrus, through an indexer or straight from the chain. Every gateway publishes the messages it accepts on a public feed, so any gateway that follows it shows the newest messages too.
 - New messages arrive live over a WebSocket while the app is open.
-- Each message shows its sender's address, its time and the message it replies to. Before showing anything, the app checks the sender's signature and their session, that the gateway that accepted the message is the one the conversation named at the time and, once it's stored, that the same gateway announced it on Sui, and that the sender was a member when the gateway received the message (8.2).
+- Each message shows its sender's address, its time and the message it replies to. Before showing anything, the app checks the sender's signature and their session, that the gateway that accepted the message is the one the conversation named at the time and, once it's stored, that the same gateway announced it on Sui, and that the sender was a member when the gateway received the message (8.2). The time the gateway gives is checked against the time the message was announced on Sui, so a gateway can't backdate a message by more than a day (5.5).
 - Messages are ordered by the gateway's sequence number, within each stretch of time the conversation spent on one gateway. If one is missing, the app shows a marker in its place, for example "1 message missing" between 41 and 43 (5.5).
 - New members can read the whole history from before they joined (6.1).
 - History goes back as far as storage lasts. That's one year by default, longer if the operator renews (7.6).
@@ -63,7 +64,7 @@ A message passes through four states, and the app can show each one (4.1).
 - Sealing can take up to 12 hours when traffic is low, because a quilt waits until it's full or 12 hours old (7.3). Other members see the message as soon as it's accepted, so the wait only delays the "stored" mark.
 - Retries are automatic and safe. A resend reuses the same message ID, so it never shows up twice (8.1).
 - If a message still isn't sealed 12 hours after acceptance, plus a grace period, the app warns the user and resubmits it. There's no signed proof that the gateway took it, so if it keeps happening the fix is to move the conversation to another gateway.
-- Each gateway sets its own limits. On the public gateway they're 30 messages a minute and 5 MB a day per address, and 16 KiB per message once encrypted, not counting files. The 5 MB covers messages and files together. A 1,800-character message uses about 2 KB (7.7).
+- Each gateway sets its own limits. On the public gateway an address can send up to 30 messages a minute, 500 messages a day and 5 MB a day, and 16 KiB per message once encrypted, not counting files. The 5 MB covers messages and files together. A 1,800-character message uses about 1.4 KB. Apps with an API key get larger limits, and on a busy day the public gateway may turn away free traffic from new addresses first (7.7).
 - On an OU channel, if a board member has been removed since the channel's key was made, the app rotates the key before sending. That's a sponsored Sui transaction, so the wallet asks the user to approve it, but it costs them nothing (5.4, 8.3).
 
 ## 5. Attachments
@@ -82,10 +83,13 @@ A message passes through four states, and the app can show each one (4.1).
 | Start an OU channel | Anyone | Creates a Thread scoped to the OU. Its members are the OU's governance members |
 | Add people to a DM or group | An admin | They can read the whole history straight away |
 | Remove people from a DM or group | An admin | The key rotates in the same transaction. They can no longer open the conversation, history included |
-| Leave a DM or group | Any member | Same as being removed |
+| Leave a DM or group | Any member | They can no longer open the conversation, history included. The next person to send makes a new key first, which is one more sponsored transaction for them (5.4) |
+| Make someone an admin, or stop them being one | An admin | A conversation always keeps at least one admin while it has members |
 | Move a conversation to another gateway | An admin. For an OU channel, any governance member | New messages go to the new gateway. History stays where it is and still loads (section 11) |
 
-Each action is one Sui transaction a gateway sponsors. The wallet asks for approval, but the user pays nothing. Quotas on creating threads and a daily sponsorship cap apply (7.4, 7.7).
+Each action is one Sui transaction a gateway sponsors. The wallet asks for approval, but the user pays nothing. Quotas on creating threads and a daily sponsorship cap apply. The public gateway sponsors only addresses that pass a simple check, such as some on-chain history or membership of an OU or tribe. Others pay a little SUI themselves, or use an app with its own gateway (7.4, 7.7).
+
+In a DM both people are admins, so either can move the conversation. Either can also remove the other, who then can't open it any more.
 
 Anything a removed member's device already decrypted and saved stays with them. Rotation only protects messages sent after they left (9).
 
@@ -111,7 +115,7 @@ On a new device, or to make a backup, the app can pull every message the user ca
 | Who | Can see | Can't see |
 |---|---|---|
 | Other members | Everything in the conversation | |
-| The conversation's gateway operator | Who sends to which conversation and when, the member list, OU claims, IP addresses and sizes | Message text, file names or file contents |
+| The conversation's gateway operator | Who sends to which conversation and when, the member list, IP addresses and sizes | Message text, file names or file contents |
 | Other gateways | The same as anyone else | Message text, file names or file contents |
 | Anyone else | The sender, conversation ID and time of each message as soon as it's accepted, sizes, and whether an address or OU appears in a given quilt | Message text, file names or file contents |
 | A removed member | Messages they decrypted, or whose keys they kept, before removal | Anything sent after they left |
@@ -135,6 +139,7 @@ Messages can't be edited or deleted in v1. They stay on Walrus until their stora
 | A message or file is too big | An error when they try to send it |
 | A message isn't stored after 12 hours | A warning, and the app resubmits it |
 | The key rotated while they were sending | Nothing. The app fetches the new key and sends again |
+| Someone left, and the conversation needs a new key | A wallet prompt for one sponsored transaction, then their message sends |
 | They were removed from the conversation | The conversation won't open |
 | History older than the storage period | The conversation starts at the oldest message still stored |
 

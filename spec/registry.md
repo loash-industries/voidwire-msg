@@ -1,6 +1,6 @@
 # Quilt Relay registry
 
-This lists every name the protocol defines, and the identifiers that are frozen. Section numbers point at [the spec](quilt-relay-spec.md), Draft v0.4.
+This lists every name the protocol defines, and the identifiers that are frozen. Section numbers point at [the spec](quilt-relay-spec.md), Draft v0.5.
 
 ## What names are for
 
@@ -22,10 +22,11 @@ Status values: **v1** is in the first release, **reserved** is defined for later
 
 | Name | Version | Struct | Patch name | Status |
 |---|---|---|---|---|
-| `message` | 1 | `StoredMessage` | base64url(`msg_id`) | v1 |
-| `chunk` | 1 | `AttachmentChunk` | base64url(`msg_id`).index | v1 |
-| `meta` | 1 | `QuiltMeta`, with a frozen link prefix through `threads` | `~meta` | v1 |
-| `dir` | 1 | `Directory`, one per bucket, with a frozen link prefix through `threads` | `~dir.<bucket>` | v1 |
+| `pack` | 1 | `MessagePack { messages }`, each an encoded `message` Record | `p` ‖ decimal pack index | v1 |
+| `message` | 1 | `StoredMessage` | None. Held inside a `pack` | v1 |
+| `chunk` | 1 | `AttachmentChunk` | `m` ‖ base64url(`msg_id`) ‖ `.` ‖ index | v1 |
+| `meta` | 1 | `QuiltMeta`, with a frozen link prefix through `threads` | `quilt.meta` | v1 |
+| `dir` | 1 | `Directory`, one per bucket, with a frozen link prefix through `threads` | `quilt.dir.<bucket>` | v1 |
 
 ## Content kinds (`Content.kind`, 5.3)
 
@@ -67,7 +68,20 @@ A new principal type gets its own tag class, `tag/<type>`, with its ID layout li
 
 `RequestAuth.auth_type` takes `seal-session` or `session` (7.2).
 
-The Seal session key message that `seal-session` verifies is the one produced by the Seal SDK version pinned here at M0, with its test vectors. Pinned version: to be set in M0.
+The Seal session key message that `seal-session` verifies is the one produced by the Seal SDK version pinned here at M0, with its test vectors. Pinned version: to be set in M0. In `@mysten/seal` 1.5.4 it is `Accessing keys of package <package_id, 0x-hex> for <ttl_min> mins from <YYYY-MM-DD HH:MM:SS> UTC, session key <session_public_key, base64>`. The SDK never sets an MVR name on the session key (5.2).
+
+## Wallet signature schemes (`wallet_signature`, `WalletAuth.signature`, 5.2)
+
+The name follows the scheme flag in the first byte of a serialized Sui signature.
+
+| Name | Flag | Checked with | Status |
+|---|---|---|---|
+| `ed25519` | `0x00` | The signature alone | v1 |
+| `secp256k1` | `0x01` | The signature alone | v1 |
+| `secp256r1` | `0x02` | The signature alone | v1 |
+| `multisig` | `0x03` | The signature alone. Refused unless every key in it is of a v1 scheme listed here | v1 |
+| `zklogin` | `0x05` | Needs the provider keys Sui held when it was signed (5.2) | reserved |
+| `passkey` | `0x06` | The signature alone | v1 |
 
 ## Session key schemes (`Delegation.session_key_scheme`, `SealDelegation.session_key_scheme`, 5.2)
 
@@ -101,6 +115,7 @@ The Seal session key message that `seal-session` verifies is the one produced by
 |---|---|---|---|
 | `members` | Empty | `seal_approve` | v1 |
 | `ou` | 32-byte Armature OU object ID. Board-governed OUs only | `seal_approve_ou` | v1 |
+| `members-ou` | Empty. The OUs are in the dynamic field `thread.ous` | `seal_approve` by address, `seal_approve_members_ou` through an OU | v1 |
 
 A scope for OUs governed by delegated voting, where members are those whose voting power is at least a threshold the OU sets, is planned. Its name and `scope_data` are assigned when Armature exposes voting power on chain.
 
@@ -109,8 +124,8 @@ A scope for OUs governed by delegated voting, where members are those whose voti
 | Name | Meaning | Status |
 |---|---|---|
 | `none` | Quilts expire after `retention_epochs` | v1 |
-| `forever` | Every quilt is renewed before it expires | v1 |
-| `until <date>` | Quilts are renewed until the ISO 8601 date | v1 |
+| `forever` | Every quilt is renewed before it expires | withdrawn, v0.5 |
+| `until` | Quilts are renewed until the ISO 8601 date in `sealing.renewal_until` | v1 |
 | `paid` | A quilt is renewed while any thread in it has paid for longer retention | v1 |
 
 ## Gateway roles (`/v1/info` `roles`, 7.1)
@@ -142,9 +157,9 @@ A scope for OUs governed by delegated voting, where members are those whose voti
 | `expired` | 401 |
 | `payment_required` | 402 |
 | `not_member` | 403 |
-| `bad_ou_claim` | 403 |
 | `not_allowed` | 403 |
 | `duplicate` | 409 |
+| `msg_id_taken` | 409 |
 | `wrong_gateway` | 409 |
 | `too_large` | 413 |
 | `stale_key` | 422 |
@@ -174,11 +189,49 @@ Subjects, under the frozen prefix `quilt-relay.v1.`:
 
 ## Move dynamic field names (6.3)
 
-None in v1. Fields added to `Thread` or `GatewayCap` by later package versions are listed here, for example `thread.retention`.
+Fields added to `Thread` or `GatewayCap` by later package versions are listed here. Each is a dynamic field whose key is a `std::string::String` holding the name (spec 6.3).
+
+| Name | On | Value | Status |
+|---|---|---|---|
+| `thread.ous` | `members-ou` threads | `VecMap<ID, OuAttachment>`: the attached OUs and their periods | v1 |
+| `thread.key-ou-epochs` | `members-ou` threads | `Table<u32, VecMap<ID, u64>>`: each key version's OU epochs | v1 |
 
 ## Compression dictionaries (5.3)
 
-None published yet. Each entry will give the dictionary's Walrus blob ID, blake2b digest, training corpus and the end epoch its storage is paid to.
+None published yet. Each entry will give the dictionary's Walrus blob ID, blake2b digest, training corpus and the end epoch its storage is paid to. A dictionary is at most 1 MiB.
+
+## Seal key servers (5.4)
+
+Every SDK encrypts new thread keys to the servers listed for its network, with the threshold given. Servers taken off a list stay below it as past entries, because a client still asks them for key versions that were encrypted to them.
+
+| Network | Key server | Object ID | Mode | Status |
+|---|---|---|---|---|
+| testnet | mysten-testnet-1 | `0x73d05d62c18d9374e3ea529e8e0ed6161da1a141a94d3f76ae3fe4e99356db75` | Open | v1 |
+| testnet | mysten-testnet-2 | `0xf5d14a81a982144ae441cd7d64b09027f116a468bd36e7eca494f750591623c8` | Open | v1 |
+
+Testnet threshold: 2 of 2. These are Seal's verified Mysten Labs servers, free for development and rate limited, with no availability guarantee. A key server's object holds its current URL. Mainnet: to be chosen before launch (spec 13). Seal lists no free mainnet servers, so it will be permissioned servers from Seal's verified providers.
+
+## Type origins (6)
+
+Readers match object and event types by full type, package ID included (spec 6). Every type in a package's first publish carries its original ID. A type added by a later upgrade carries the ID of the version that added it, and is listed here once that upgrade is published. None has been yet.
+
+| Network | Types | Package ID |
+|---|---|---|
+| testnet | Every Quilt Relay type, `members-ou` types included | `0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91` |
+| testnet | Armature's `OU`, the package the live OUs belong to | `0x32b1f98d0083a082e6b75a62471960c07f54efc6f37bf620278d06b2fd8e9a32` |
+| testnet | Walrus's `Blob` | `0xd84704c17fc870b8764832c535aa6b11f21a95cd6f5bb38a9b07d2cf42220c66`, Walrus's original ID. Calls go to its current version, `0x7d3b2086…` at version 4 today, which changes when Walrus upgrades |
+
+## Deployments
+
+| Network | Package (original ID) | `ThreadRegistry` | Links Armature | Seal |
+|---|---|---|---|---|
+| testnet | `0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91` | `0x648ef26309cd180fafcf239ca1aa32689bb86f382f39d15c9f702af0e690abb3` | `0x32b1f98d0083a082e6b75a62471960c07f54efc6f37bf620278d06b2fd8e9a32` | Mysten testnet 1 and 2, threshold 2 |
+
+Earlier testnet publishes, `0x724394b9…` (spec v0.4) and `0xbdba4326…` (v0.5, before `members-ou`), are retired. Their threads stay with them, and their keys don't open under the current package.
+
+## Package versions (6.3)
+
+The oldest `QuiltSealed.package_version` readers accept: 1.
 
 ## Frozen identifiers
 
@@ -189,9 +242,11 @@ Fixed when M0 ends, never changed afterwards (spec Appendix B).
 | Record magic | `0x534d` ("SM") |
 | Record framing format | `1` |
 | Domain separator prefix | `quilt-relay/v1/` |
-| Domain separators | `envelope`, `request`, `chunk`, `tag/thread`, `tag/address`, `tag/ou` |
+| Domain separators | `envelope`, `request`, `chunk`, `gateway-url`, `tag/thread`, `tag/address`, `tag/ou` |
 | Delegation text first line | `Quilt Relay session` |
-| Special patch names | `~meta`, and `~dir.` followed by a decimal bucket |
+| Pack patch names | `p` followed by a decimal pack index |
+| Chunk patch names | `m` followed by base64url(`msg_id`), `.` and a decimal index |
+| Special patch names | `quilt.meta`, and `quilt.dir.` followed by a decimal bucket |
 | WebSocket subprotocol | `quilt-relay.v1` |
 | Feed subject prefix | `quilt-relay.v1.` |
 | HTTP headers | `Quilt-Auth`, `Quilt-Units` |

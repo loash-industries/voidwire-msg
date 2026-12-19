@@ -1,0 +1,14 @@
+# Where the real Armature package lives, so quilt_relay links to it instead of
+# publishing this interface. Values from Armature's own Published.toml (its
+# `live` environment, the cycle-8 play server) and checked on testnet on
+# 2026-12-18. Its linkage is 0x1, 0x2 and armature_staking 0xdaadaa80…8ed7.
+# There is no localnet entry: on localnet this package is published as a mock.
+
+[published.testnet]
+chain-id = "4c78adac"
+published-at = "0x32b1f98d0083a082e6b75a62471960c07f54efc6f37bf620278d06b2fd8e9a32"
+original-id = "0x32b1f98d0083a082e6b75a62471960c07f54efc6f37bf620278d06b2fd8e9a32"
+version = 1
+toolchain-version = "1.86.0"
+build-config = { flavor = "sui", edition = "2024" }
+upgrade-capability = "0x4643a3f3b839f9ef7fe1d3d06c3bc540734271e3c3772ee576310988182ed6fd"

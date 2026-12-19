@@ -1,0 +1,4 @@
+# Written by move/scripts/publish-localnet.sh on every `docker compose up`.
+# Holds a localnet sealer key, so none of it is committed.
+*
+!.gitignore

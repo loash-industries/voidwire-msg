@@ -25,10 +25,10 @@ flowchart TD
     F2["Thread events<br/>ThreadCreated, MembersChanged,<br/>KeyRotated, GatewayChanged"]
     FG["GatewayCap events<br/>GatewayMinted"]
     F3{"QuiltSealed from a<br/>gateway this indexer follows?"}
-    F4["Fetch quilt index and ~meta patch<br/>from a Walrus aggregator"]
-    F5["Check ~meta: prev_blob_id matches<br/>the last quilt for this gateway"]
+    F4["Fetch quilt index and quilt.meta patch<br/>from a Walrus aggregator"]
+    F5["Check quilt.meta: it agrees with the event,<br/>and prev_blob_id matches<br/>the last quilt for this gateway"]
     F6["Parse ThreadEntry rows<br/>thread, term, seq range, msg_ids, prev quilt"]
-    F7["Optional: fetch message patches<br/>and cache the ciphertext"]
+    F7["Optional: fetch packs<br/>and cache the ciphertext"]
     BF["Backfill and repair:<br/>walk prev_blob_id from the cap's head"]
     FF["Unsealed messages and<br/>msg_id to QuiltPatchId"]
   end
@@ -60,15 +60,15 @@ flowchart TD
   FF --> T5
 ```
 
-Anyone can mint a `GatewayCap` and announce its own quilts (5.8), so an event only proves that its gateway stored the quilt. The indexer stores quilts from every gateway it follows, all of them by default. It doesn't decide which messages are valid. Readers do that from the Thread object: a message's position counts only if the gateway that announced its quilt is the one `Thread.gateways` names for that term (5.5). The indexer checks each quilt's `prev_blob_id` against the last quilt it saw for that gateway. A mismatch means it missed a quilt, so it walks back from the `GatewayCap`'s head to fill the gap (7.5).
+Anyone can mint a `GatewayCap` and announce its own quilts (5.8), so an event only proves that its gateway stored the quilt. The indexer stores quilts from every gateway it follows, all of them by default. It doesn't decide which messages are valid. Readers do that from the Thread object: a message's position counts only if the gateway that announced its quilt is the one `Thread.gateways` names for that term (5.5). The indexer checks each quilt's `prev_blob_id` against the last quilt it saw for that gateway. A mismatch means it missed a quilt, so it walks back from the `GatewayCap`'s head to fill the gap (7.5). It also compares each `quilt.meta` with its `QuiltSealed` event. The event is the record that counts, so a quilt whose `quilt.meta` disagrees with it is flagged and not served (5.8).
 
-The indexer also follows the feeds of the gateways it indexes. `.msg` items give it each message as soon as it's accepted, so it can serve unsealed messages for any thread. `.sealed` items give it each message's QuiltPatchId the moment its quilt is announced. The feed is a convenience: positions on it are provisional until sealed, and everything it says about sealed messages can be checked against `~meta`.
+The indexer also follows the feeds of the gateways it indexes. `.msg` items give it each message as soon as it's accepted, so it can serve unsealed messages for any thread. `.sealed` items give it each message's QuiltPatchId the moment its quilt is announced. The feed is a convenience: positions on it are provisional until sealed, and everything it says about sealed messages can be checked against `quilt.meta`.
 
-Message rows come from `~meta` alone. The thread entries hold every `msg_id`, and the patch names follow from them, so the indexer doesn't need to download message patches. It can still cache them in `patch_cache` to serve reads faster than an aggregator.
+Message rows come from `quilt.meta` alone. The thread entries hold every `msg_id` and its slot, the pack and the index in the pack, so the indexer doesn't need to download packs. It can still cache them in `patch_cache` to serve reads faster than an aggregator.
 
-`sender`, `created_at` and `reply_to` are inside each message's envelope, not in `~meta`. An indexer that wants them in `messages` has to fetch the patches. They're plaintext in v1, so it doesn't need a key.
+`sender`, `created_at` and `reply_to` are inside each message's envelope, not in `quilt.meta`. An indexer that wants them in `messages` has to fetch the packs. They're plaintext in v1, so it doesn't need a key.
 
-A `~meta` with a version the indexer doesn't know still yields its link prefix, which holds the chain link and every `ThreadEntry` (5.9). The indexer keeps those and stores the raw record for the rest.
+A `quilt.meta` with a version the indexer doesn't know still yields its link prefix, which holds the chain link and every `ThreadEntry` (5.9). The indexer keeps those and stores the raw record for the rest.
 
 ### Schema
 
@@ -93,6 +93,7 @@ create table threads (
   thread_id      bytea primary key,
   scope          text not null,         -- members, ou
   scope_data     bytea not null,        -- empty for members, the OU's ID for ou
+  rotation_due   boolean not null,      -- a member left and nobody has rotated yet (5.4)
   created_at     timestamptz not null
 );
 
@@ -104,7 +105,7 @@ create table thread_gateways (          -- Thread.gateways, one row per term
   primary key (thread_id, term)
 );
 
-create table thread_members (
+create table thread_members (           -- one row per membership period (6.1)
   thread_id      bytea references threads,
   address        bytea,
   added_at       timestamptz not null,
@@ -126,6 +127,8 @@ create table quilts (
   quilt_seq      bigint not null,
   prev_blob_id   bytea,
   end_epoch      int  not null,
+  announced_at   timestamptz not null,  -- QuiltSealed.announced_at_ms, which effective times are built on (5.5)
+  package_version int not null,         -- the package version that announced it (6.3)
   first_received timestamptz not null,
   last_received  timestamptz not null,
   message_count  int  not null,
@@ -154,8 +157,9 @@ create table messages (
   msg_id         bytea not null,
   gateway_id     bytea not null,        -- the gateway that accepted it, from StoredMessage
   blob_id        bytea references quilts, -- null while unsealed, known from the feed
-  quilt_patch_id text,                  -- from the feed's .sealed item, or derived from ~meta
-  patch_name     text  not null,        -- base64url(msg_id)
+  quilt_patch_id text,                  -- the pack's, from the feed's .sealed item or derived from quilt.meta
+  pack           int,                   -- slot: the pack, patch 'p' followed by this number. Null while unsealed
+  pack_index     int,                   -- slot: the message's index in the pack
   sender         bytea,                 -- filled once the patch is read
   reply_to       bytea,                 -- msg_id this replies to, from the envelope
   created_at     timestamptz,
@@ -197,12 +201,12 @@ sequenceDiagram
   alt Records cached
     DB-->>API: patch_cache rows
   else Not cached
-    API->>AGG: GET /v1/blobs/by-quilt-patch-id/{id} per message
-    AGG-->>API: Record bytes
+    API->>AGG: GET /v1/blobs/by-quilt-patch-id/{id} per pack
+    AGG-->>API: Pack Record bytes, then the message at its index
   end
   API-->>C: Records, unsealed ones included if it follows the home gateway's feed
   C->>SUI: Thread.gateways and those GatewayCaps (cached)
-  C->>C: Check the stored gateway is the term's gateway and announced the quilt<br/>(unsealed: position provisional),<br/>then the envelope signature and delegation,<br/>then that the sender was a member at received_at_ms
+  C->>C: Check the stored gateway is the term's gateway and announced the quilt<br/>(unsealed: position provisional),<br/>then the envelope signature and delegation,<br/>then that the sender was a member at the effective time
   opt DEK for this key_version not cached
     C->>SEAL: Request key for thread_id ‖ key_version<br/>with Seal session key
     SEAL->>SUI: Dry-run seal_approve, is the caller a member?
@@ -248,8 +252,8 @@ sequenceDiagram
   C->>SEAL: One batched request for every thread_id ‖ key_version
   SEAL-->>C: Key shares for the threads that approve
   par Fetch in parallel
-    C->>AGG: Message patches by QuiltPatchId
-    AGG-->>C: Record bytes
+    C->>AGG: Packs by QuiltPatchId
+    AGG-->>C: Pack Record bytes, one per run of messages
   end
   loop Each record
     C->>C: Check signatures, decrypt, decompress, parse
@@ -261,7 +265,7 @@ sequenceDiagram
 
 Seal approves a key only while the caller is a current member (6.1). A thread the user has left stays listed in the indexer, but Seal refuses its keys, so its messages stay unreadable.
 
-Downloading by `msg_id` costs one aggregator request per message. For a big sync it's cheaper to fetch whole quilts, which come back from an aggregator as about 1.5 to 2 MB each, and keep just the patches for the user's threads. The SDK's `source: 'auto'` picks one or the other depending on how many of a quilt's messages it needs.
+Downloading by pack costs one aggregator request per pack, and consecutive messages often share one. For a big sync it can be cheaper to fetch whole quilts, up to 24 MiB each, and keep just the messages for the user's threads. The SDK's `source: 'auto'` picks one or the other depending on how many of a quilt's messages it needs.
 
 ## Without an indexer
 

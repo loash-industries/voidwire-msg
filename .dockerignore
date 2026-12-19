@@ -1,0 +1,16 @@
+# Only Cargo.toml, Cargo.lock, crates/ and config/ go into the gateway image.
+target
+**/node_modules
+.git
+sdk
+examples
+move
+docs
+spec
+deploy
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+.github

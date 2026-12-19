@@ -1,5 +1,5 @@
 // BCS types, digests, crypto and quilt-planning helpers for the Quilt Relay
-// protocol, following spec/quilt-relay-spec.md section 5 (Draft v0.4). Example code, not
+// protocol, following spec/quilt-relay-spec.md section 5 (Draft v0.5). Example code, not
 // the production SDK.
 
 import { bcs } from '@mysten/bcs';
@@ -23,6 +23,7 @@ export const DictRef = bcs.struct('DictRef', { blob_id: BlobId, digest: bcs.byte
 export const Delegation = bcs.struct('Delegation', {
   version: bcs.u16(),
   sender: Address,
+  package_id: Address, // the shared package's original ID, so a delegation can't cross networks (spec 5.2)
   session_key_scheme: bcs.string(),
   session_public_key: bcs.byteVector(),
   expires_at_ms: bcs.u64(),
@@ -64,6 +65,9 @@ const headerFields = {
   ext: Ext,
 };
 
+// The frozen prefix of every envelope version (spec 5.9). A reader that doesn't know
+// the version decodes just this, and still checks the gateway and msg_id.
+export const EnvelopePrefix = bcs.struct('EnvelopePrefix', { version: bcs.u16(), gateway: Address, msg_id: MsgId });
 // The AAD: header fields, version through ext (spec 5.3).
 export const EnvelopeHeader = bcs.struct('EnvelopeHeader', headerFields);
 // What the sender signs: everything but auth (spec 5.2).
@@ -127,13 +131,20 @@ export const AttachmentChunk = bcs.struct('AttachmentChunk', {
 export const Filter = bcs.struct('Filter', { type: bcs.string(), data: bcs.byteVector() });
 export const BloomFilter = bcs.struct('BloomFilter', { k: bcs.u8(), salt: bcs.bytes(16), bits: bcs.byteVector() });
 
+// Where a sealed message is: its pack (patch p<pack>) and its index in the pack (spec 5.6).
+export const Slot = bcs.struct('Slot', { pack: bcs.u16(), index: bcs.u16() });
+
+// Messages are packed, many to a patch. Each entry is an encoded `message` Record (spec 5.6).
+export const MessagePack = bcs.struct('MessagePack', { messages: bcs.vector(bcs.byteVector()) });
+
 export const ThreadEntry = bcs.struct('ThreadEntry', {
   thread_id: Address,
   prev_blob_id: bcs.option(BlobId),
   term: bcs.u32(),
   first_seq: bcs.u64(),
   last_seq: bcs.u64(),
-  msg_ids: bcs.vector(MsgId),
+  msg_ids: bcs.vector(MsgId), // msg_ids[i] is at first_seq + i
+  slots: bcs.vector(Slot),    // slots[i] is where msg_ids[i] is
   ext: Ext,
 });
 
@@ -160,7 +171,7 @@ export const DirectoryEntry = bcs.struct('DirectoryEntry', {
   ext: Ext,
 });
 
-// One bucket of a gateway's thread directory, patch ~dir.<bucket> (spec 5.11).
+// One bucket of a gateway's thread directory, patch quilt.dir.<bucket> (spec 5.11).
 export const Directory = bcs.struct('Directory', {
   gateway: Address,
   bucket: bcs.u16(),
@@ -183,6 +194,7 @@ export const Record = bcs.struct('Record', {
 
 // Record types this example knows, by name and version (spec 5.6, registry.md).
 export const RECORD_TYPES = {
+  pack: { 1: MessagePack },
   message: { 1: StoredMessage },
   chunk: { 1: AttachmentChunk },
   meta: { 1: QuiltMeta },
@@ -222,12 +234,15 @@ export const fromHex = (s: string) => new Uint8Array(Buffer.from(s.replace(/^0x/
 export const b64url = (b: Uint8Array) => Buffer.from(b).toString('base64url');
 export const u16le = (n: number) => new Uint8Array([n & 0xff, (n >> 8) & 0xff]);
 
-export const patchName = (msgId: Uint8Array) => b64url(msgId);
-export const chunkName = (msgId: Uint8Array, i: number) => `${b64url(msgId)}.${i}`;
+// Patch names start with a letter or digit, as Walrus asks of quilt identifiers (spec 5.1, 5.6).
+// Messages live in packs, p<index>. base64url can start with "-" or "_", so chunk names get an "m" prefix.
+export const packName = (i: number) => `p${i}`;
+export const chunkName = (msgId: Uint8Array, i: number) => `m${b64url(msgId)}.${i}`;
+export const META_PATCH = 'quilt.meta';
 export const chunkDigest = (recordBytes: Uint8Array) => h256(recordBytes);
 export const bucketOf = (threadId: Uint8Array, bucketCount: number) =>
   (h256(threadId)[0] | (h256(threadId)[1] << 8)) % bucketCount;
-export const dirPatchName = (bucket: number) => `~dir.${bucket}`;
+export const dirPatchName = (bucket: number) => `quilt.dir.${bucket}`;
 
 // Feed subjects, in NATS subject syntax (spec 7.2).
 export const feedSubject = (gateway: Uint8Array, threadId: Uint8Array, item: 'msg' | 'sealed') => `quilt-relay.v1.${hex(gateway)}.thread.${hex(threadId)}.${item}`;
@@ -259,9 +274,9 @@ export function suiPersonalVerify(address: Uint8Array, msg: Uint8Array, sig: Uin
 }
 
 // The readable text a wallet signs for a delegation (spec 5.2).
-export const delegationText = (d: { version: number; sender: Uint8Array; session_key_scheme: string; session_public_key: Uint8Array; expires_at_ms: bigint }) =>
+export const delegationText = (d: { version: number; sender: Uint8Array; package_id: Uint8Array; session_key_scheme: string; session_public_key: Uint8Array; expires_at_ms: bigint }) =>
   enc.encode(
-    `Quilt Relay session\nVersion: ${d.version}\nAddress: ${hex(d.sender)}\nSession key: ${d.session_key_scheme}:${Buffer.from(d.session_public_key).toString('base64')}\nExpires: ${new Date(Number(d.expires_at_ms)).toISOString()}`,
+    `Quilt Relay session\nVersion: ${d.version}\nAddress: ${hex(d.sender)}\nPackage: ${hex(d.package_id)}\nSession key: ${d.session_key_scheme}:${Buffer.from(d.session_public_key).toString('base64')}\nExpires: ${new Date(Number(d.expires_at_ms)).toISOString()}`,
   );
 
 // ---------- AES-256-GCM ----------
@@ -303,27 +318,71 @@ export function bloomHas(f: { k: number; salt: Uint8Array; bits: Uint8Array }, t
 // ---------- QuiltV1 column planning (same math as the Walrus SDK) ----------
 
 export const ROWS = 334, COLS = 667, MAX_INDEX_COLS = 10;
+export const MIN_PACK_BYTES = 16 * 1024; // a pack fills one column or 16 KiB, whichever is larger (spec 5.6)
+
+// Puts encoded message records into packs, in the order given: as many whole records as fit
+// in `target` bytes, and a record too big for that in a pack of its own (spec 5.6).
+export function packMessages(records: Uint8Array[], target: number) {
+  const packs: Uint8Array[][] = [];
+  const slots: { pack: number; index: number }[] = [];
+  let cur: Uint8Array[] = [], size = 8;
+  for (const r of records) {
+    const add = r.length + 4;
+    if (cur.length && size + add > target) { packs.push(cur); cur = []; size = 8; }
+    slots.push({ pack: packs.length, index: cur.length });
+    cur.push(r); size += add;
+  }
+  if (cur.length) packs.push(cur);
+  return { packs: packs.map((messages) => encodeRecord('pack', { messages })), slots };
+}
 const PATCH_HEADER = 6 + 2; // QuiltPatchBlobHeader + identifier length
 
 export type PlannedPatch = { identifier: string; bytes: number; startCol: number; endCol: number };
 
-export function planQuilt(patches: { identifier: string; bytes: number }[]) {
+export const MAX_PATCHES = 666;      // QuiltV1's limit on patches in one quilt
+export const MAX_SYMBOL_SIZE = 65534;
+
+// Lays the patches out at symbol size s, or returns null if they don't fit the grid there.
+export function planAt(patches: { identifier: string; bytes: number }[], s: number) {
+  if (patches.length > MAX_PATCHES) return null;
   // The Walrus SDK sorts patches by identifier before laying them out.
   const sorted = [...patches].sort((a, b) => (a.identifier < b.identifier ? -1 : 1));
   const sizes = sorted.map((p) => p.bytes + PATCH_HEADER + Buffer.byteLength(p.identifier));
   const indexBytes = 5 + 1 + sorted.reduce((n, p) => n + 2 + 1 + Buffer.byteLength(p.identifier) + 1, 0);
-  for (let s = 2; ; s += 2) {
-    const col = s * ROWS;
-    const idxCols = Math.ceil(indexBytes / col);
-    if (idxCols > MAX_INDEX_COLS) continue;
-    const used = idxCols + sizes.reduce((n, b) => n + Math.ceil(b / col), 0);
-    if (used > COLS) continue;
-    let c = idxCols;
-    const layout: PlannedPatch[] = sorted.map((p, i) => {
-      const start = c; c += Math.ceil(sizes[i] / col);
-      return { identifier: p.identifier, bytes: p.bytes, startCol: start, endCol: c };
-    });
-    const encoded = 1000 * (1000 * 64 + 32) + (ROWS + COLS) * s * 1000;
-    return { symbolSize: s, columnBytes: col, indexCols: idxCols, columnsUsed: used, encodedBytes: encoded, units: Math.ceil(encoded / 2 ** 20), layout };
+  const col = s * ROWS;
+  const idxCols = Math.ceil(indexBytes / col);
+  if (idxCols > MAX_INDEX_COLS) return null;
+  const used = idxCols + sizes.reduce((n, b) => n + Math.ceil(b / col), 0);
+  if (used > COLS) return null;
+  let c = idxCols;
+  const layout: PlannedPatch[] = sorted.map((p, i) => {
+    const start = c; c += Math.ceil(sizes[i] / col);
+    return { identifier: p.identifier, bytes: p.bytes, startCol: start, endCol: c };
+  });
+  const encoded = 1000 * (1000 * 64 + 32) + (ROWS + COLS) * s * 1000;
+  return { symbolSize: s, columnBytes: col, indexCols: idxCols, columnsUsed: used, encodedBytes: encoded, units: Math.ceil(encoded / 2 ** 20), layout };
+}
+
+// The smallest symbol size at which fixed patches fit, or null if none does.
+export function planQuilt(patches: { identifier: string; bytes: number }[]) {
+  if (patches.length > MAX_PATCHES) return null;
+  for (let s = 2; s <= MAX_SYMBOL_SIZE; s += 2) {
+    const plan = planAt(patches, s);
+    if (plan) return plan;
   }
+  return null;
+}
+
+// Plans a quilt whose packs depend on the symbol size (spec 5.6): for s = 2, 4, ..., pack the
+// message records at max(one column, 16 KiB), add the other patches, and take the first s at which
+// everything fits. Returns null if nothing fits, and the caller seals a shorter prefix instead.
+export function planPackedQuilt(records: Uint8Array[], others: { identifier: string; bytes: Uint8Array }[]) {
+  for (let s = 2; s <= MAX_SYMBOL_SIZE; s += 2) {
+    const packed = packMessages(records, Math.max(ROWS * s, MIN_PACK_BYTES));
+    if (packed.packs.length + others.length > MAX_PATCHES) continue;
+    const patches = [...packed.packs.map((bytes, i) => ({ identifier: packName(i), bytes })), ...others];
+    const plan = planAt(patches.map((p) => ({ identifier: p.identifier, bytes: p.bytes.length })), s);
+    if (plan) return { plan, packed, patches };
+  }
+  return null;
 }

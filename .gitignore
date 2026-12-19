@@ -1,1 +1,20 @@
+# Node (sdk/ts, examples, examples/dapp)
 node_modules/
+dist/
+*.tsbuildinfo
+
+# Rust (Cargo workspace; Cargo.lock is committed since crates/server is a binary)
+target/
+
+# Secrets / local env. Localnet sealer keys are also ignored by deploy/localnet/.gitignore.
+.env
+.env.*
+!.env.example
+*.key
+
+# macOS
+.DS_Store
+
+# CI test reports
+junit.xml
+coverage/

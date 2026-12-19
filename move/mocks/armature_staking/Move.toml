@@ -1,0 +1,18 @@
+# Stand-in for Armature's `armature_staking` package.
+#
+# The real Armature package on testnet (0x32b1f98d…9a32, see
+# ../armature/Published.toml) depends on `armature_staking`, so anything that
+# links Armature must list it too, or publishing fails with InvalidLinkage.
+# quilt_relay uses nothing from it: this package only holds its place in the
+# dependency graph.
+#
+# - On testnet, Published.toml points it at the real package.
+# - On localnet it is published as is (scripts/publish-localnet.sh), before the
+#   Armature mock.
+[package]
+name = "armature_staking"
+edition = "2024"
+
+# Same placeholder build env as ../../Move.toml.
+[environments]
+localnet = "00000000"

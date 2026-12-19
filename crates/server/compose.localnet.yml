@@ -1,0 +1,55 @@
+# Gateway anchored on the local Sui chain from move/compose.yml, with its own
+# Postgres. Waits for move-publish, then reads the package, the GatewayCap
+# and the sealer key from deploy/localnet (config/localnet.toml).
+#
+# Included by the root docker-compose.yml, so `depends_on: move-publish`
+# resolves. After a fresh chain, restart the relay so it reads the new IDs:
+#
+#   docker compose up -d --build relay-localnet
+#   curl localhost:8081/v1/info
+services:
+  relay-localnet-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: quilt
+      POSTGRES_PASSWORD: quilt
+      POSTGRES_DB: quilt_relay
+    volumes:
+      - relay-localnet-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quilt -d quilt_relay"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  relay-localnet:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      # rust-observability is a private git dependency (see the Dockerfile):
+      # GIT_AUTH_TOKEN=$(gh auth token) docker compose up --build
+      secrets:
+        - GIT_AUTH_TOKEN
+    image: quilt-relay:dev
+    environment:
+      DATABASE_URL: postgres://quilt:quilt@relay-localnet-postgres:5432/quilt_relay
+      QUILT_RELAY_CONFIG: /etc/quilt-relay/localnet.toml
+      QUILT_RELAY_DEPLOYMENT: /deploy/deployment.json
+      RUST_LOG: ${RUST_LOG:-info}
+      LOG_PRETTY_PRINT: "true"
+    volumes:
+      - ../../deploy/localnet:/deploy:ro
+    ports:
+      - "8081:8080"
+    depends_on:
+      relay-localnet-postgres:
+        condition: service_healthy
+      move-publish:
+        condition: service_completed_successfully
+
+volumes:
+  relay-localnet-pgdata:
+
+secrets:
+  GIT_AUTH_TOKEN:
+    environment: GIT_AUTH_TOKEN
