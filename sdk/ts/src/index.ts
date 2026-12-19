@@ -19,9 +19,12 @@ export {
   walletSchemeOf,
   checkWalletScheme,
   assertSendableSession,
+  sessionWalletSignature,
   UnsupportedWalletError,
 } from './auth.ts';
-export type { WalletSigner, SessionAuthority, SealSessionExport, AuthCheck, RequestAuthCheck } from './auth.ts';
+export type { WalletSigner, SessionAuthority, SealSessionExport, AuthCheck, RequestAuthCheck, VerifyAuthOptions } from './auth.ts';
+export { holdsZkLogin, zkLoginMaxEpoch, zkLoginSessionEndMs, suiGraphQLHistory, SUI_GRAPHQL_URLS } from './zklogin.ts';
+export type { SuiHistory } from './zklogin.ts';
 
 export type { QuiltMessage, MessageBody, MessageChecks, AttachmentInfo, SealMeta, MessagePlace, ThreadEntryValue } from './read.ts';
 export { readMessageRecord, readThreadEntry, shortAddress } from './read.ts';

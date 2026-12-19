@@ -16,6 +16,7 @@ import { verifyPersonalMessageSignature } from '@mysten/sui/verify';
 import * as B from './bcs.ts';
 import { asBytes, type Bytes, equalBytes, fromB64, fromB64url, idBytes, normalizeId, toB64, toB64url, toHex, utf8, utf8d } from './bytes.ts';
 import { blake2b256, domain } from './hash.ts';
+import { holdsZkLogin, type SuiHistory, zkLoginMaxEpoch } from './zklogin.ts';
 import {
   AuthType,
   DELEGATION_TEXT_FIRST_LINE,
@@ -170,28 +171,24 @@ export function walletSchemeOf(signature: Uint8Array): string {
 }
 
 /**
- * Whether v1 can check a wallet signature (5.2): not zkLogin, nor a multisig
- * holding a zkLogin signature, nor a scheme the registry doesn't list.
+ * Whether v1 can check a wallet signature (5.2): a scheme the registry lists,
+ * and for a multisig, one that parses. `zkLogin` says whether checking it needs
+ * Sui's history (ADR 0002).
  */
-export function checkWalletScheme(signature: Uint8Array): { ok: true; scheme: string } | { ok: false; scheme: string; detail: string } {
+export function checkWalletScheme(signature: Uint8Array): { ok: true; scheme: string; zkLogin: boolean } | { ok: false; scheme: string; detail: string } {
   const scheme = walletSchemeOf(signature);
-  if (!V1_WALLET_SCHEMES.includes(scheme)) {
-    const why = scheme === 'zklogin' ? 'zkLogin wallets are not accepted in v1' : `wallet signature scheme ${scheme} is not accepted in v1`;
-    return { ok: false, scheme, detail: why };
-  }
+  if (!V1_WALLET_SCHEMES.includes(scheme)) return { ok: false, scheme, detail: `wallet signature scheme ${scheme} is not accepted in v1` };
   if (scheme === 'multisig') {
-    let sigs: { $kind?: string }[];
     try {
-      sigs = bcs.MultiSig.parse(signature.subarray(1)).sigs as any;
+      bcs.MultiSig.parse(signature.subarray(1));
     } catch (e) {
       return { ok: false, scheme, detail: `malformed multisig: ${(e as Error).message}` };
     }
-    if (sigs.some((x) => x.$kind === 'ZkLogin' || 'ZkLogin' in x)) return { ok: false, scheme, detail: 'a multisig holding a zkLogin signature is not accepted in v1' };
   }
-  return { ok: true, scheme };
+  return { ok: true, scheme, zkLogin: holdsZkLogin(signature) };
 }
 
-/** The wallet signed with a scheme v1 refuses, such as zkLogin (5.2). */
+/** The wallet signed with a scheme v1 refuses, or one a gateway doesn't take (5.2, 7.2). */
 export class UnsupportedWalletError extends Error {
   readonly code = 'unsupported_wallet';
   constructor(readonly scheme: string, detail: string) {
@@ -201,49 +198,106 @@ export class UnsupportedWalletError extends Error {
 
 /** Refuses a session whose wallet signature v1 can't check, before anything is sent under it. */
 export function assertSendableSession(authority: SessionAuthority): SessionAuthority {
-  const sig = authority.authType === AuthType.SealSession ? B.SealDelegation.parse(authority.delegation).wallet_signature : B.Delegation.parse(authority.delegation).wallet_signature;
-  const c = checkWalletScheme(asBytes(sig));
-  if (!c.ok) throw new UnsupportedWalletError(c.scheme, `${c.detail}. Sign in with a keypair or extension wallet.`);
+  const c = checkWalletScheme(sessionWalletSignature(authority));
+  if (!c.ok) throw new UnsupportedWalletError(c.scheme, `${c.detail}. Sign in with another wallet.`);
   return authority;
+}
+
+/** The session's wallet signature. */
+export function sessionWalletSignature(authority: SessionAuthority): Bytes {
+  return asBytes(authority.authType === AuthType.SealSession ? B.SealDelegation.parse(authority.delegation).wallet_signature : B.Delegation.parse(authority.delegation).wallet_signature);
 }
 
 // ---------- verifying ----------
 
 export type AuthCheck =
   | { ok: true; authType: string; sessionPublicKey?: Bytes; expiresAtMs?: number }
-  /** `unverifiable`: the wallet used a scheme v1 can't check, such as zkLogin. Readers show it as unverified, gateways refuse it as unsupported (5.2). */
+  /**
+   * `unverifiable`: the wallet signature couldn't be checked at the time asked:
+   * a zkLogin signature with no history source that answered, or whose
+   * `max_epoch` had passed by then. Readers show it as unverified (5.2, 8.2).
+   */
   | { ok: false; reason: 'unsupported' | 'unverifiable' | 'bad_signature' | 'expired' | 'bad_delegation'; detail: string };
 
 export interface VerifyAuthOptions {
   /** The shared package's original ID. Delegations of either type made for any other package are refused. */
   packageId?: string;
-  /** A Sui client, needed only for zkLogin and other signatures that can't be checked locally. */
+  /** A Sui client, for signatures that can't be checked locally, such as passkey and multisig. Also checks zkLogin as of now when there's no `history`. */
   suiClient?: any;
+  /** Sui's history, for checking zkLogin signatures as of a past epoch (ADR 0002). Without it, zkLogin senders of past messages are unverifiable. */
+  history?: SuiHistory;
+  /**
+   * The time a zkLogin wallet signature must have been valid at: a message's
+   * effective time (5.5) for readers. Default: now.
+   */
+  atMs?: number;
 }
 
-const delegationCache = new Map<string, Promise<boolean>>();
+type WalletCheck = 'valid' | 'invalid' | 'expired' | 'unknown';
 
-async function walletSigned(message: Uint8Array, signature: Uint8Array, address: string, suiClient?: any): Promise<boolean> {
+const delegationCache = new Map<string, Promise<boolean>>();
+const zkLoginCache = new Map<string, Promise<{ valid: boolean; final: boolean } | undefined>>();
+
+function remember<V>(cache: Map<string, V>, key: string, v: V) {
+  cache.set(key, v);
+  if (cache.size > 2000) cache.delete(cache.keys().next().value!);
+}
+
+async function walletSigned(message: Uint8Array, signature: Uint8Array, address: string, opts: VerifyAuthOptions): Promise<WalletCheck> {
   const key = toHex(blake2b256(message, signature, idBytes(address)));
+  if (holdsZkLogin(signature)) return zkLoginSigned(key, message, signature, address, opts);
   let p = delegationCache.get(key);
   if (!p) {
-    p = verifyPersonalMessageSignature(message, toB64(signature), { address, ...(suiClient ? { client: suiClient } : { offline: true }) } as any)
+    p = verifyPersonalMessageSignature(message, toB64(signature), { address, ...(opts.suiClient ? { client: opts.suiClient } : { offline: true }) } as any)
       .then(() => true)
       .catch(() => false);
-    delegationCache.set(key, p);
-    if (delegationCache.size > 2000) delegationCache.delete(delegationCache.keys().next().value!);
+    remember(delegationCache, key, p);
   }
-  return p;
+  return (await p) ? 'valid' : 'invalid';
 }
 
 /**
- * Checks an envelope's `auth` against its signing digest (spec 5.2, 8.2): the
- * wallet signature on the delegation, the session key's signature on the digest,
- * the sender, and that the message was created before the delegation expired.
+ * A zkLogin signature, or a multisig holding one, as Sui saw it in the epoch
+ * holding `opts.atMs` (ADR 0002). Cached per signature and epoch. A refusal in
+ * the current epoch isn't cached, since Sui may still add the provider's key.
  */
+async function zkLoginSigned(key: string, message: Uint8Array, signature: Uint8Array, address: string, opts: VerifyAuthOptions): Promise<WalletCheck> {
+  if (!opts.history) {
+    // No history: only now can be checked, live through the client.
+    if (opts.atMs !== undefined || !opts.suiClient) return 'unknown';
+    return verifyPersonalMessageSignature(message, toB64(signature), { address, client: opts.suiClient } as any).then(
+      () => 'valid' as const,
+      () => 'invalid' as const,
+    );
+  }
+  // A malformed zkLogin signature. A multisig's members are left to the source.
+  const max = zkLoginMaxEpoch(signature);
+  if (signature[0] === 0x05 && max === undefined) return 'invalid';
+  const epoch = await opts.history.epochAt(opts.atMs ?? Date.now());
+  if (epoch === undefined) return 'unknown';
+  // Past its max_epoch the ephemeral key can't sign: the session had ended by then.
+  if (max !== undefined && epoch > max) return 'expired';
+  const k = `${key}:${epoch}`;
+  let p = zkLoginCache.get(k);
+  if (!p) {
+    p = opts.history.verifyPersonalMessage(message, signature, address, epoch);
+    remember(zkLoginCache, k, p);
+  }
+  const r = await p;
+  if (!r || (!r.valid && !r.final)) zkLoginCache.delete(k);
+  return r === undefined ? 'unknown' : r.valid ? 'valid' : 'invalid';
+}
+
+function walletFailure(w: Exclude<WalletCheck, 'valid'>, invalid: string): Extract<DelegationCheck, { ok: false }> {
+  if (w === 'expired') return { ok: false, reason: 'expired', detail: "the zkLogin wallet's login had ended by then (max_epoch passed)" };
+  if (w === 'unknown') return { ok: false, reason: 'unverifiable', detail: 'no source of Sui history could check the zkLogin wallet signature' };
+  return { ok: false, reason: 'bad_signature', detail: invalid };
+}
+
 type DelegationCheck =
   | { ok: true; sender: string; sessionPublicKey: Bytes; expiresAtMs: bigint }
-  | { ok: false; reason: 'unsupported' | 'unverifiable' | 'bad_signature' | 'bad_delegation'; detail: string };
+  /** `expired`: a zkLogin wallet signature whose `max_epoch` had passed by `opts.atMs`. */
+  | { ok: false; reason: 'unsupported' | 'unverifiable' | 'bad_signature' | 'bad_delegation' | 'expired'; detail: string };
 
 /**
  * Checks a `session` or `seal-session` delegation: its layout, its package (for
@@ -286,9 +340,8 @@ export async function checkDelegation(authType: string, delegation: Uint8Array, 
     }
     const scheme = checkWalletScheme(walletSig);
     if (!scheme.ok) return { ok: false, reason: 'unverifiable', detail: scheme.detail };
-    if (!(await walletSigned(walletMessage, walletSig, sender, opts.suiClient))) {
-      return { ok: false, reason: 'bad_signature', detail: 'wallet signature on the delegation is invalid' };
-    }
+    const w = await walletSigned(walletMessage, walletSig, sender, opts);
+    if (w !== 'valid') return walletFailure(w, 'wallet signature on the delegation is invalid');
     return { ok: true, sender, sessionPublicKey: pk, expiresAtMs };
   } catch (e) {
     return { ok: false, reason: 'bad_delegation', detail: (e as Error).message };
@@ -313,16 +366,19 @@ export async function verifyEnvelopeAuth(
       const w = B.WalletAuth.parse(auth.data);
       const scheme = checkWalletScheme(asBytes(w.signature));
       if (!scheme.ok) return { ok: false, reason: 'unverifiable', detail: scheme.detail };
-      return (await walletSigned(digest, asBytes(w.signature), senderHex, opts.suiClient))
-        ? { ok: true, authType: auth.type }
-        : { ok: false, reason: 'bad_signature', detail: 'wallet signature does not match the sender' };
+      const r = await walletSigned(digest, asBytes(w.signature), senderHex, opts);
+      if (r === 'valid') return { ok: true, authType: auth.type };
+      const f = walletFailure(r, 'wallet signature does not match the sender');
+      // Valid when made, but the zkLogin login had ended by the effective time: unverified, as for an expired delegation (5.5).
+      return f.reason === 'expired' ? { ...f, reason: 'unverifiable' } : f;
     }
     if (auth.type !== AuthType.Session && auth.type !== AuthType.SealSession) {
       return { ok: false, reason: 'unsupported', detail: `auth type ${auth.type}` };
     }
     const s = B.SessionAuth.parse(auth.data);
     const d = await checkDelegation(auth.type, asBytes(s.delegation), opts);
-    if (!d.ok) return d;
+    // A zkLogin login that had ended by the effective time: unverified, as for an expired delegation (5.5).
+    if (!d.ok) return d.reason === 'expired' ? { ...d, reason: 'unverifiable' } : d;
     if (d.sender !== senderHex) return { ok: false, reason: 'bad_delegation', detail: 'delegation is for another sender' };
     if (createdAtMs >= d.expiresAtMs) return { ok: false, reason: 'expired', detail: 'created after the delegation expired' };
     if (!(await new Ed25519PublicKey(d.sessionPublicKey).verify(digest, asBytes(s.signature)))) {
@@ -380,8 +436,12 @@ export async function verifyRequestAuth(
   if (r.method !== req.method.toUpperCase() || r.path !== req.path) return { ok: false, code: 'bad_signature', detail: 'signed for another request' };
   if (!equalBytes(asBytes(r.body_digest), blake2b256(req.body ?? new Uint8Array()))) return { ok: false, code: 'bad_signature', detail: 'body does not match' };
   if (Math.abs(Number(BigInt(r.issued_at_ms) - BigInt(now))) > (req.windowMs ?? Limits.requestAuthWindowMs)) return { ok: false, code: 'expired', detail: 'issued_at_ms outside the window' };
-  const d = await checkDelegation(r.auth_type, asBytes(r.delegation), opts);
-  if (!d.ok) return { ok: false, code: d.reason === 'unsupported' || d.reason === 'unverifiable' ? 'unsupported' : 'bad_signature', detail: d.detail };
+  // zkLogin is checked as of now: live through suiClient, or through history at req.nowMs when it's given.
+  const d = await checkDelegation(r.auth_type, asBytes(r.delegation), { ...opts, atMs: req.nowMs });
+  if (!d.ok) {
+    const code = d.reason === 'unsupported' || d.reason === 'unverifiable' ? 'unsupported' : d.reason === 'expired' ? 'expired' : 'bad_signature';
+    return { ok: false, code, detail: d.detail };
+  }
   if (BigInt(now) >= d.expiresAtMs) return { ok: false, code: 'expired', detail: 'delegation expired' };
   const signed = B.RequestAuthSigned.serialize(r).toBytes();
   if (!(await new Ed25519PublicKey(d.sessionPublicKey).verify(blake2b256(domain('request'), signed), asBytes(r.signature)))) {

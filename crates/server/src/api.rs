@@ -181,7 +181,9 @@ async fn info(State(app): State<AppState>) -> Json<Value> {
         "accepts": {
             "envelope_versions": [voidwire_msg_protocol::ENVELOPE_VERSION],
             "auth": [known::AUTH_SEAL_SESSION, known::AUTH_SESSION, known::AUTH_WALLET],
-            "wallet_schemes": voidwire_msg_chain::verify::WALLET_SCHEMES.iter().map(|(_, n)| *n).collect::<Vec<_>>(),
+            "wallet_schemes": voidwire_msg_chain::verify::WALLET_SCHEMES.iter()
+                .filter(|(f, _)| g.accept_zklogin || *f != voidwire_msg_chain::verify::ZKLOGIN)
+                .map(|(_, n)| *n).collect::<Vec<_>>(),
             "scopes": scopes,
             "ciphers": [known::CIPHER_AES_256_GCM],
             "compression": [known::COMPRESSION_NONE, known::COMPRESSION_ZSTD],

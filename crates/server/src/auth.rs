@@ -2,11 +2,15 @@
 //!
 //! Delegations are checked once and cached by their bytes until they
 //! expire: a wallet signature may need a GraphQL call (zkLogin, multisig),
-//! and a session sends many messages under one delegation.
+//! and a session sends many messages under one delegation. A zkLogin
+//! delegation is cached only for the Sui epoch it was checked in: Sui may
+//! drop its provider key, or pass its `max_epoch`, when the epoch ends
+//! (ADR 0002).
 
 use crate::error::ApiError;
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use voidwire_msg_chain::graphql::Sui;
 use voidwire_msg_chain::verify;
 use voidwire_msg_protocol::auth::{delegation_text, seal_session_expiry_ms, seal_session_message};
@@ -23,12 +27,18 @@ use voidwire_msg_protocol::{
 const MAX_SESSION_MS: u64 = 7 * 86_400_000;
 /// Request auth window (spec 7.2).
 pub const REQUEST_WINDOW_MS: u64 = 60_000;
+/// How long the current Sui epoch is trusted before it's read again. A
+/// zkLogin delegation can outlive its epoch's end by this much in the cache.
+const EPOCH_FRESH: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
 pub struct Verified {
     pub sender: Address,
     pub session_key: Vec<u8>,
     pub expires_at_ms: u64,
+    /// For a zkLogin wallet signature, the Sui epoch it was checked in. The
+    /// check holds for that epoch only.
+    pub zklogin_epoch: Option<u64>,
 }
 
 pub struct Verifier {
@@ -38,7 +48,9 @@ pub struct Verifier {
     /// for any package.
     check_package: bool,
     clock_skew_ms: u64,
+    accept_zklogin: bool,
     cache: Mutex<HashMap<Digest, Verified>>,
+    epoch: Mutex<Option<(u64, Instant)>>,
 }
 
 fn wallet_error(e: voidwire_msg_chain::Error) -> ApiError {
@@ -54,14 +66,45 @@ impl Verifier {
         original_package_id: Address,
         check_package: bool,
         clock_skew_ms: u64,
+        accept_zklogin: bool,
     ) -> Self {
         Self {
             sui,
             original_package_id,
             check_package,
             clock_skew_ms,
+            accept_zklogin,
             cache: Mutex::default(),
+            epoch: Mutex::default(),
         }
+    }
+
+    /// The current Sui epoch, read at most every [`EPOCH_FRESH`].
+    async fn current_epoch(&self) -> Result<u64, ApiError> {
+        if let Some((e, at)) = *self.epoch.lock().unwrap() {
+            if at.elapsed() < EPOCH_FRESH {
+                return Ok(e);
+            }
+        }
+        let e = self.sui.epoch().await.map_err(ApiError::upstream)?;
+        *self.epoch.lock().unwrap() = Some((e, Instant::now()));
+        Ok(e)
+    }
+
+    /// Refuses zkLogin, alone or in a multisig, unless this gateway takes it,
+    /// and returns the epoch to check it in.
+    async fn zklogin_epoch(&self, wallet_sig: &[u8]) -> Result<Option<u64>, ApiError> {
+        if !verify::holds_zklogin(wallet_sig) {
+            return Ok(None);
+        }
+        if !self.accept_zklogin {
+            return Err(ApiError::unsupported(
+                "this gateway doesn't accept zkLogin wallets",
+            ));
+        }
+        // Read before the check, so an epoch change during it makes the
+        // entry stale rather than overlong.
+        self.current_epoch().await.map(Some)
     }
 
     /// Checks a `seal-session` or `session` delegation and returns its sender
@@ -73,9 +116,14 @@ impl Verifier {
         now: u64,
     ) -> Result<Verified, ApiError> {
         let key = blake2b256(&[auth_type.as_bytes(), &[0], bytes]);
-        if let Some(v) = self.cache.lock().unwrap().get(&key) {
-            if v.expires_at_ms > now {
-                return Ok(v.clone());
+        let hit = self.cache.lock().unwrap().get(&key).cloned();
+        if let Some(v) = hit {
+            let fresh = match v.zklogin_epoch {
+                None => true,
+                Some(e) => self.accept_zklogin && self.current_epoch().await? == e,
+            };
+            if v.expires_at_ms > now && fresh {
+                return Ok(v);
             }
         }
         let (sender, pk, expires, message, wallet_sig) = match auth_type {
@@ -155,6 +203,7 @@ impl Verifier {
         if expires <= now {
             return Err(ApiError::expired("delegation expired"));
         }
+        let zklogin_epoch = self.zklogin_epoch(&wallet_sig).await?;
         if !verify::personal_message(Some(&self.sui), &sender, message.as_bytes(), &wallet_sig)
             .await
             .map_err(wallet_error)?
@@ -167,6 +216,7 @@ impl Verifier {
             sender,
             session_key: pk,
             expires_at_ms: expires,
+            zklogin_epoch,
         };
         let mut cache = self.cache.lock().unwrap();
         if cache.len() > 100_000 {
@@ -201,6 +251,7 @@ impl Verifier {
             known::AUTH_WALLET => {
                 let a = WalletAuth::from_bcs(&env.auth.data)
                     .map_err(|x| ApiError::malformed(format!("auth data: {x}")))?;
+                self.zklogin_epoch(&a.signature).await?;
                 if verify::personal_message(Some(&self.sui), &env.sender, &digest, &a.signature)
                     .await
                     .map_err(wallet_error)?

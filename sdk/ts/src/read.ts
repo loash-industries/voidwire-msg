@@ -5,6 +5,7 @@
 // the app can show "unsupported", "locked" or "failed" instead of a hole.
 
 import { type AuthCheck, verifyEnvelopeAuth } from './auth.ts';
+import type { SuiHistory } from './zklogin.ts';
 import { asBytes, type Bytes, equalBytes, fromB64url, idBytes, normalizeId, toB64url, toHex } from './bytes.ts';
 import { decodeContent, decodeText, type AttachmentRefValue, type Principal } from './content.ts';
 import { type ChunkInfoValue, envelopeVersion, openEnvelope, parseEnvelope, parseEnvelopePrefix, type ParsedEnvelope, UnsupportedEnvelopeError } from './envelope.ts';
@@ -28,7 +29,9 @@ export type MessageBody =
 export type MessageChecks = {
   /**
    * `unverified`: the signatures are good, but the delegation had expired by the
-   * message's effective time, which happens when a gateway seals late (5.5).
+   * message's effective time, which happens when a gateway seals late (5.5). Or
+   * the sender's zkLogin wallet signature couldn't be checked: no history source
+   * answered for that epoch (ADR 0002).
    */
   signature: 'valid' | 'invalid' | 'unsupported' | 'unverified';
   /** Was the sender a member at the message's effective time (5.5, 8.2)? */
@@ -80,6 +83,8 @@ export interface ReadContext {
   membership?: (thread: ThreadInfo, address: string) => Promise<Membership>;
   packageId?: string;
   suiClient?: any;
+  /** Sui's history, for zkLogin senders (ADR 0002). Without it they show as unverified. */
+  history?: SuiHistory;
   zstd?: ZstdCodec;
 }
 
@@ -220,13 +225,14 @@ export async function readMessageRecord(record: Uint8Array | string, meta: SealM
     return msg;
   }
 
-  const auth: AuthCheck = await verifyEnvelopeAuth(e.auth, e.digest, e.sender, e.created_at_ms, { packageId: ctx.packageId, suiClient: ctx.suiClient });
+  // zkLogin wallet signatures are checked as Sui saw them in the effective time's epoch (ADR 0002).
+  const auth: AuthCheck = await verifyEnvelopeAuth(e.auth, e.digest, e.sender, e.created_at_ms, { packageId: ctx.packageId, suiClient: ctx.suiClient, history: ctx.history, atMs: effectiveAtMs });
   if (!auth.ok && auth.reason !== 'unverifiable') {
     checks.signature = auth.reason === 'unsupported' ? 'unsupported' : 'invalid';
     msg.body = auth.reason === 'unsupported' ? { type: 'unsupported', reason: auth.detail } : { type: 'invalid', reason: auth.detail };
     return msg;
   }
-  // A wallet scheme v1 can't check, such as zkLogin, leaves the sender unverified, not hidden (5.2, 8.2).
+  // A wallet signature that couldn't be checked, such as a zkLogin one with no history source, leaves the sender unverified, not hidden (5.2, 8.2).
   // Otherwise the delegation must also still have been valid at the effective time (5.2, 5.5).
   checks.signature = !auth.ok || (auth.expiresAtMs !== undefined && effectiveAtMs >= auth.expiresAtMs) ? 'unverified' : 'valid';
 

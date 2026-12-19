@@ -17,6 +17,10 @@ directory_interval = "24h"
 dir_buckets = 1
 feed_retention = "14h"
 roles = ["ingest", "live", "seal", "index"]
+# zkLogin wallets (ADR 0002). Turn on once the apps that read this gateway's
+# threads verify zkLogin senders, or their users see those messages as
+# unverified.
+accept_zklogin = false
 
 [http]
 listen = "0.0.0.0:8080"
