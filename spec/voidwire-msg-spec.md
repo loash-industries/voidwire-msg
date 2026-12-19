@@ -783,7 +783,7 @@ Each thread has exactly one home gateway at a time. That gateway is the only one
 
 The home gateway governs publishing only: accepting a message, assigning its `seq` and sealing it. Reading isn't tied to it:
 
-- The home gateway publishes every message it accepts on its public feed, and where each one lands once it's sealed (7.2). Any gateway or indexer may follow the feed and serve any thread to its members, unsealed messages included.
+- The home gateway publishes every message it accepts on its public feed, and where each one lands once it's sealed (7.2). Any gateway or indexer may follow the feed and serve any thread, unsealed messages included. Only members can decrypt it.
 - A client can also read straight from Walrus with no gateway at all (5.11).
 - Readers check which gateway accepted and announced a message (5.5), never which one served it.
 
@@ -1104,7 +1104,7 @@ All paths are under the gateway's base URL, which the gateway gives out off chai
 | POST | `/v1/messages` | Envelope signature | Submit one bundle (an envelope and its chunks) and get its position back |
 | GET | `/v1/messages/{msg_id}` | None | Status: accepted, or sealed with QuiltPatchId, blob ID and transaction digest |
 | GET | `/v1/messages/{msg_id}/chunks/{index}` | None | An unsealed chunk, from the home gateway. Sealed chunks come from Walrus. Chunks are encrypted, like everything on the feed |
-| GET | `/v1/threads/{thread_id}/messages` | Member | Recent messages by position |
+| GET | `/v1/threads/{thread_id}/messages` | Session | Recent messages by position. Members and non-members alike: a non-member gets records they can't decrypt |
 | GET | `/v1/stream` | Member, in the first frame | WebSocket. Subscribe to threads and receive messages and seal notices. Works for any thread on any gateway that offers it |
 | GET | `/v1/feed` | None | WebSocket. The gateway's public feed, and any feeds it relays (below) |
 | GET | `/v1/quilts` | None | Catalog of sealed quilts with their meta, by gateway and `quilt_seq` |
@@ -1123,7 +1123,9 @@ Any endpoint may also require `Authorization: Bearer <key>` for billing (7.7). T
 
 #### Request authentication
 
-Endpoints marked Member or Session take a `Quilt-Auth` header holding base64url BCS of the struct below. Session auth proves who is calling. Member auth also checks that the caller is a current member of the thread in the path. Everything a gateway serves is already public through feeds and Walrus, so Member auth isn't there for secrecy. It lets gateways apply per-user quotas and billing, and stops them serving reads to people outside a thread. A gateway may waive it.
+Endpoints marked Member or Session take a `Quilt-Auth` header holding base64url BCS of the struct below. Session auth proves who is calling. Member auth also checks that the caller is a current member of the thread in the path. Everything a gateway serves is already public through feeds and Walrus, so Member auth isn't there for secrecy. It lets gateways apply per-user quotas and billing, and stops them streaming to people outside a thread. A gateway may waive it.
+
+Thread history takes Session auth, not Member. Its records are encrypted and signed, and what they show in the clear, sender, `reply_to`, sizes and position, the feed and sealed quilts already publish. So an app can show someone outside a thread its shape, who wrote, when, and what replies to what, with every message locked (8.2), and the reader learns nothing they couldn't read from Walrus. A gateway may still require Member auth here, as a limit.
 
 ```rust
 struct RequestAuth {
