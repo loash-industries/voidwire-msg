@@ -22,7 +22,7 @@ import {
   type WalletSigner,
 } from '../src/auth.ts';
 import * as B from '../src/bcs.ts';
-import { concat, fromB64, randomBytes } from '../src/bytes.ts';
+import { concat, fromB64, idBytes, randomBytes } from '../src/bytes.ts';
 import { VoidwireMsgClient } from '../src/client.ts';
 import { encodeTextContent } from '../src/content.ts';
 import { parseEnvelope, sealEnvelope } from '../src/envelope.ts';
@@ -30,7 +30,8 @@ import { GatewayError, GatewayHttp } from '../src/gateway/http.ts';
 import { readMessageRecord, type SealMeta } from '../src/read.ts';
 import { encodeRecord } from '../src/record.ts';
 import { DevThreadRegistry } from '../src/threads/dev.ts';
-import { graphQLHistory, holdsZkLogin, type SuiHistory, zkLoginMaxEpoch, zkLoginSessionEndMs } from '../src/zklogin.ts';
+import { verifyUrlProof } from '../src/gateway/proof.ts';
+import { graphQLHistory, holdsZkLogin, type SuiHistory, zkLoginLogin, zkLoginMaxEpoch, zkLoginSessionEndMs } from '../src/zklogin.ts';
 
 const PACKAGE = '0x0000000000000000000000000000000000000000000000000000000000000000';
 const DAY = 86_400_000;
@@ -47,6 +48,27 @@ function zkSignature(maxEpoch: bigint): Uint8Array {
       userSignature: concat(new Uint8Array([0x00]), randomBytes(96)),
     }),
   );
+}
+
+const INPUTS = { proofPoints: { a: ['1', '2'], b: [['3', '4']], c: ['5'] }, issBase64Details: { value: 'aXNz', indexMod4: 1 }, headerBase64: 'eyJ9', addressSeed: '42' };
+
+/**
+ * One wallet login: a fixed made-up proof and a real ephemeral key, which signs
+ * each message as the wallet would. Every signature shares the login.
+ */
+function zkLogin(address: string, maxEpoch = epochOf(Date.now()) + 2n) {
+  const eph = Ed25519Keypair.generate();
+  return {
+    address,
+    async sign(message: Uint8Array, tamper = false): Promise<Uint8Array> {
+      const user = fromB64((await eph.signPersonalMessage(message)).signature);
+      if (tamper) user[5] ^= 1;
+      return fromB64(getZkLoginSignature({ inputs: INPUTS, maxEpoch: maxEpoch.toString(), userSignature: user }));
+    },
+    wallet(): WalletSigner {
+      return { address, signPersonalMessage: async (m) => ({ signature: Buffer.from(await this.sign(m)).toString('base64') }) };
+    },
+  };
 }
 
 const zkLoginWallet = (address: string, maxEpoch = epochOf(Date.now()) + 2n): WalletSigner => ({
@@ -67,7 +89,7 @@ function fakeHistory(verdict: (epoch: bigint) => { valid: boolean; final: boolea
   return { history, asked };
 }
 
-async function multisig(zk: 'none' | 'signature' | 'key'): Promise<Uint8Array> {
+async function multisig(zk: 'none' | 'signature' | 'key' | 'two-logins'): Promise<Uint8Array> {
   const k1 = Ed25519Keypair.generate();
   const k2 = Ed25519Keypair.generate();
   const pk = MultiSigPublicKey.fromPublicKeys({
@@ -81,7 +103,9 @@ async function multisig(zk: 'none' | 'signature' | 'key'): Promise<Uint8Array> {
   if (zk === 'none') return sig;
   const p = bcs.MultiSig.parse(sig.subarray(1)) as any;
   const changed =
-    zk === 'signature'
+    zk === 'two-logins'
+      ? { ...p, sigs: [{ ZkLogin: Array.from(zkSignature(1220n)) }, { ZkLogin: Array.from(zkSignature(1216n)) }] }
+      : zk === 'signature'
       ? { ...p, sigs: [{ ZkLogin: Array.from(randomBytes(300)) }] }
       : { ...p, multisigPk: { ...p.multisigPk, pkMap: [p.multisigPk.pkMap[0], { pubKey: { ZkLogin: Array.from(randomBytes(40)) }, weight: 1 }] } };
   return concat(new Uint8Array([0x03]), bcs.MultiSig.serialize(changed).toBytes());
@@ -104,6 +128,24 @@ describe('wallet signature schemes', () => {
     expect(zkLoginMaxEpoch(zkSignature(1215n))).toBe(1215n);
     expect(zkLoginMaxEpoch(concat(new Uint8Array([0x05]), randomBytes(10)))).toBeUndefined();
     expect(zkLoginMaxEpoch(await multisig('signature'))).toBeUndefined();
+    // A multisig: the lowest max_epoch among its zkLogin signers.
+    expect(zkLoginMaxEpoch(await multisig('two-logins'))).toBe(1216n);
+    expect(zkLoginMaxEpoch(await multisig('none'))).toBeUndefined();
+  });
+
+  it('names a wallet login by everything but the ephemeral signature', async () => {
+    const z = zkLogin('0x' + 'ab'.repeat(32));
+    const a = zkLoginLogin(await z.sign(msg))!;
+    const b = zkLoginLogin(await z.sign(new TextEncoder().encode('another')))!;
+    expect(a.key).toBe(b.key);
+    expect(a.userSignature).not.toEqual(b.userSignature);
+    expect(zkLoginLogin(await zkLogin(z.address).sign(msg))!.key).not.toBe(a.key);
+    expect(zkLoginLogin(await multisig('two-logins'))).toBeUndefined();
+  });
+
+  it('refuses a gateway URL proof signed with zkLogin', async () => {
+    const info: any = { gateway: '0x' + '11'.repeat(32), proof: { version: 1, url: 'https://gw.example', issued_at_ms: String(Date.now()), signature: Buffer.from(zkSignature(9n)).toString('base64url') } };
+    expect(await verifyUrlProof(info, 'https://gw.example', { suiClient: {} })).toMatchObject({ ok: false, reason: expect.stringMatching(/zkLogin/) });
   });
 
   it('still refuses to log in with an unknown scheme', async () => {
@@ -152,6 +194,29 @@ describe('a message from a zkLogin wallet', () => {
     const m = await read(fakeHistory(() => ({ valid: false, final: true })).history);
     expect(m!.body).toMatchObject({ type: 'invalid' });
     expect(m!.checks.signature).toBe('invalid');
+  });
+
+  it('asks once per wallet login and epoch, and checks the login\'s other signatures locally', async () => {
+    const alice = Ed25519Keypair.generate().toSuiAddress();
+    const z = zkLogin(alice);
+    const { history, asked } = fakeHistory(() => ({ valid: true, final: true }));
+    const m1 = new TextEncoder().encode('delegation one');
+    const m2 = new TextEncoder().encode('delegation two');
+    const at = { history, atMs: Date.now() };
+    // `wallet` auth: the wallet signs the message itself, so each message carries a new signature of the login.
+    const check = (m: Uint8Array, sig: Uint8Array, address = alice) =>
+      verifyEnvelopeAuth({ type: 'wallet', data: B.WalletAuth.serialize({ signature: sig }).toBytes() }, m, idBytes(address), BigInt(Date.now()), at);
+    expect(await check(m1, await z.sign(m1))).toMatchObject({ ok: true });
+    expect(asked).toHaveLength(1);
+    // Another signature of the same login: no call, checked locally.
+    expect(await check(m2, await z.sign(m2))).toMatchObject({ ok: true });
+    expect(asked).toHaveLength(1);
+    // Its ephemeral signature doesn't check: failed, still no call.
+    expect(await check(m2, await z.sign(m2, true))).toMatchObject({ ok: false, reason: 'bad_signature' });
+    expect(asked).toHaveLength(1);
+    // The same login for another address isn't covered.
+    await check(m2, await z.sign(m2), '0x' + '33'.repeat(32));
+    expect(asked).toHaveLength(2);
   });
 
   it("asks again after a refusal in an epoch that hasn't ended", async () => {
@@ -243,6 +308,25 @@ describe('a zkLogin session', () => {
     const err = await client.messages.send(thread.threadId, { text: 'hi' }).catch((x) => x);
     expect(err).toBeInstanceOf(UnsupportedWalletError);
     expect(err.message).toMatch(new RegExp(`gateway ${gw.gatewayId}.*doesn't accept zkLogin`));
+  });
+
+  it('ends when a gateway that takes zkLogin refuses it, and the message waits for sign-in', async () => {
+    const kp = Ed25519Keypair.generate();
+    const GW = '0x' + '44'.repeat(32);
+    const fetch = (async (u: URL | string, init?: RequestInit) => {
+      const path = new URL(String(u)).pathname;
+      const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      if (path === '/v1/info') return json(200, { protocol: 'voidwire-msg', api_versions: [1], gateway: GW, roles: ['ingest'], accepts: { wallet_schemes: ['ed25519', 'zklogin'] } });
+      if (path === '/v1/messages' && init?.method === 'POST') return json(401, { error: { code: 'bad_signature', message: 'bad wallet signature on the delegation' } });
+      return json(404, { error: { code: 'not_found', message: path } });
+    }) as typeof globalThis.fetch;
+    const threads = new DevThreadRegistry().forUser(kp.toSuiAddress());
+    const thread = await threads.admin!.create({ members: [kp.toSuiAddress()], gateway: GW });
+    const client = new VoidwireMsgClient({ wallet: zkLoginWallet(kp.toSuiAddress()), gatewayUrl: 'http://gw.test', threads, fetch, auth: { type: 'session', packageId: PACKAGE }, verify: { history: false } });
+    await client.connect();
+    const r = await client.messages.send(thread.threadId, { text: 'hi' });
+    expect(r).toMatchObject({ state: 'queued', error: { code: 'session_expired' } });
+    expect(client.sessionValid).toBe(false);
   });
 
   it('a keypair wallet is unaffected', async () => {

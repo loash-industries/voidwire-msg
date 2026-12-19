@@ -16,7 +16,7 @@ import { verifyPersonalMessageSignature } from '@mysten/sui/verify';
 import * as B from './bcs.ts';
 import { asBytes, type Bytes, equalBytes, fromB64, fromB64url, idBytes, normalizeId, toB64, toB64url, toHex, utf8, utf8d } from './bytes.ts';
 import { blake2b256, domain } from './hash.ts';
-import { holdsZkLogin, type SuiHistory, zkLoginMaxEpoch } from './zklogin.ts';
+import { ephemeralSigned, holdsZkLogin, type SuiHistory, zkLoginLogin, zkLoginMaxEpoch } from './zklogin.ts';
 import {
   AuthType,
   DELEGATION_TEXT_FIRST_LINE,
@@ -237,6 +237,8 @@ type WalletCheck = 'valid' | 'invalid' | 'expired' | 'unknown';
 
 const delegationCache = new Map<string, Promise<boolean>>();
 const zkLoginCache = new Map<string, Promise<{ valid: boolean; final: boolean } | undefined>>();
+/** Wallet logins (with address and epoch) the source passed. Their other signatures are checked locally. */
+const zkLoginPassed = new Map<string, true>();
 
 function remember<V>(cache: Map<string, V>, key: string, v: V) {
   cache.set(key, v);
@@ -258,7 +260,10 @@ async function walletSigned(message: Uint8Array, signature: Uint8Array, address:
 
 /**
  * A zkLogin signature, or a multisig holding one, as Sui saw it in the epoch
- * holding `opts.atMs` (ADR 0002). Cached per signature and epoch. A refusal in
+ * holding `opts.atMs` (ADR 0002, Decision 2). Once the source passes one
+ * signature of a wallet login for an epoch, another from that login and
+ * address passes for it if its ephemeral signature checks locally. A multisig
+ * has no such shortcut, and is cached per signature and epoch. A refusal in
  * the current epoch isn't cached, since Sui may still add the provider's key.
  */
 async function zkLoginSigned(key: string, message: Uint8Array, signature: Uint8Array, address: string, opts: VerifyAuthOptions): Promise<WalletCheck> {
@@ -272,11 +277,14 @@ async function zkLoginSigned(key: string, message: Uint8Array, signature: Uint8A
   }
   // A malformed zkLogin signature. A multisig's members are left to the source.
   const max = zkLoginMaxEpoch(signature);
-  if (signature[0] === 0x05 && max === undefined) return 'invalid';
+  const login = zkLoginLogin(signature);
+  if (signature[0] === 0x05 && (max === undefined || !login)) return 'invalid';
   const epoch = await opts.history.epochAt(opts.atMs ?? Date.now());
   if (epoch === undefined) return 'unknown';
-  // Past its max_epoch the ephemeral key can't sign: the session had ended by then.
+  // Past its max_epoch the ephemeral key can't sign: the login had ended by then.
   if (max !== undefined && epoch > max) return 'expired';
+  const lk = login && `${login.key}:${normalizeId(address)}:${epoch}`;
+  if (lk && zkLoginPassed.has(lk)) return (await ephemeralSigned(message, login!.userSignature)) ? 'valid' : 'invalid';
   const k = `${key}:${epoch}`;
   let p = zkLoginCache.get(k);
   if (!p) {
@@ -285,6 +293,7 @@ async function zkLoginSigned(key: string, message: Uint8Array, signature: Uint8A
   }
   const r = await p;
   if (!r || (!r.valid && !r.final)) zkLoginCache.delete(k);
+  if (r?.valid && lk) remember(zkLoginPassed, lk, true);
   return r === undefined ? 'unknown' : r.valid ? 'valid' : 'invalid';
 }
 

@@ -176,7 +176,7 @@ The gateway checks these settings at startup and refuses to start if one fails:
 - **Keys.** A message under a stale key is refused with `stale_key`: after a member leaves, or when an OU's encryption epoch moves on.
 - **Quotas (7.7).** By default, each address may send 30 messages a minute, 500 a day and 5 MB a day.
 - **URL proof.** `/v1/info` serves a proof, signed by the cap's owner, that the public URL belongs to the gateway. It's re-signed daily and withdrawn if the cap moves.
-- **Wallet schemes.** Ed25519 signatures are checked locally. secp256k1, secp256r1, passkey and multisig are checked through the full node. zkLogin, alone or in a multisig, is checked through the full node too, but only with `gateway.accept_zklogin = true`, which also lists `zklogin` in `/v1/info`. Otherwise it's refused as `unsupported`. A zkLogin delegation stays cached only for the Sui epoch it was checked in (ADR 0002).
+- **Wallet schemes.** Ed25519 signatures are checked locally. secp256k1, secp256r1, passkey and multisig are checked through the full node. zkLogin, alone or in a multisig, is checked through the full node too, but only with `gateway.accept_zklogin = true`, which also lists `zklogin` in `/v1/info`. Otherwise it's refused as `unsupported`. A zkLogin delegation stays cached until the estimated end of the Sui epoch it was checked in, then is checked on every use until the node reports the next epoch. One that checked before and fails now is answered `expired` (ADR 0002).
 - **Database identity.** The database records which chain, gateway and package it belongs to, so it can't be pointed at the wrong ones.
 
 **Not built yet:**

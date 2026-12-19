@@ -13,8 +13,11 @@
 // `verifySignature`, scoped to it, answers as Sui would have then.
 
 import { bcs } from '@mysten/sui/bcs';
+import { parseSerializedSignature } from '@mysten/sui/cryptography';
+import { verifyPersonalMessageSignature } from '@mysten/sui/verify';
 import { parseZkLoginSignature } from '@mysten/sui/zklogin';
-import { toB64 } from './bytes.ts';
+import { type Bytes, concat, toB64, toHex, utf8 } from './bytes.ts';
+import { blake2b256 } from './hash.ts';
 
 /** Mysten's public Sui GraphQL services. Both kept history from genesis on 2026-12-19, with no promise how long they will. */
 export const SUI_GRAPHQL_URLS = {
@@ -38,14 +41,57 @@ export function holdsZkLogin(signature: Uint8Array): boolean {
   }
 }
 
-/** The last epoch a zkLogin signature's ephemeral key may sign in. Undefined for any other scheme, or a malformed one. */
+/**
+ * The last epoch a zkLogin signature's ephemeral key may sign in. For a
+ * multisig, the lowest among the zkLogin members that signed, each of whose
+ * signatures is stored whole, flag included. Undefined for any other
+ * signature, a multisig with no zkLogin signer, or a malformed one.
+ */
 export function zkLoginMaxEpoch(signature: Uint8Array): bigint | undefined {
-  if (signature[0] !== ZKLOGIN_FLAG) return undefined;
   try {
-    return BigInt(parseZkLoginSignature(signature.subarray(1)).maxEpoch);
+    if (signature[0] === ZKLOGIN_FLAG) return BigInt(parseZkLoginSignature(signature.subarray(1)).maxEpoch);
+    if (signature[0] !== MULTISIG_FLAG) return undefined;
+    const m = bcs.MultiSig.parse(signature.subarray(1)) as any;
+    let min: bigint | undefined;
+    for (const x of m.sigs) {
+      if (!x?.ZkLogin) continue;
+      const e = zkLoginMaxEpoch(Uint8Array.from(x.ZkLogin));
+      if (e === undefined) return undefined;
+      if (min === undefined || e < min) min = e;
+    }
+    return min;
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A zkLogin signature's wallet login: everything but its ephemeral signature,
+ * namely the proof and its inputs, `max_epoch` and the ephemeral public key.
+ * Every signature the wallet makes until its user logs in again shares it
+ * (ADR 0002, Decision 2). Undefined for any other signature, multisig included.
+ */
+export function zkLoginLogin(signature: Uint8Array): { key: string; userSignature: Bytes } | undefined {
+  if (signature[0] !== ZKLOGIN_FLAG) return undefined;
+  try {
+    const z = parseZkLoginSignature(signature.subarray(1));
+    const user = Uint8Array.from(z.userSignature as any) as Bytes;
+    const eph = parseSerializedSignature(toB64(user));
+    if (!('publicKey' in eph) || !eph.publicKey) return undefined;
+    const proof = bcs.string().serialize(JSON.stringify({ inputs: z.inputs, maxEpoch: z.maxEpoch })).toBytes();
+    const key = toHex(blake2b256(utf8.encode('zklogin-login'), proof, concat(new Uint8Array([user[0]]), eph.publicKey)));
+    return { key, userSignature: user };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a login's ephemeral key signed `message` as a personal message. Local, no source needed. */
+export async function ephemeralSigned(message: Uint8Array, userSignature: Uint8Array): Promise<boolean> {
+  return verifyPersonalMessageSignature(message, toB64(userSignature), { offline: true } as any).then(
+    () => true,
+    () => false,
+  );
 }
 
 /**

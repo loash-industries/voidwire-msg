@@ -3,14 +3,16 @@
 //! Delegations are checked once and cached by their bytes until they
 //! expire: a wallet signature may need a GraphQL call (zkLogin, multisig),
 //! and a session sends many messages under one delegation. A zkLogin
-//! delegation is cached only for the Sui epoch it was checked in: Sui may
-//! drop its provider key, or pass its `max_epoch`, when the epoch ends
-//! (ADR 0002).
+//! delegation is cached only until the estimated end of the Sui epoch it was
+//! checked in: Sui may drop its provider key, or pass its `max_epoch`, when
+//! the epoch ends. After that it's checked on every use, with the epoch read
+//! in the same query, until the node reports the next epoch (ADR 0002).
 
 use crate::error::ApiError;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use voidwire_msg_chain::graphql::LiveCheck;
 use voidwire_msg_chain::graphql::Sui;
 use voidwire_msg_chain::verify;
 use voidwire_msg_protocol::auth::{delegation_text, seal_session_expiry_ms, seal_session_message};
@@ -27,18 +29,52 @@ use voidwire_msg_protocol::{
 const MAX_SESSION_MS: u64 = 7 * 86_400_000;
 /// Request auth window (spec 7.2).
 pub const REQUEST_WINDOW_MS: u64 = 60_000;
-/// How long the current Sui epoch is trusted before it's read again. A
-/// zkLogin delegation can outlive its epoch's end by this much in the cache.
-const EPOCH_FRESH: Duration = Duration::from_secs(10);
+/// How long the Sui epoch length is kept before it's read again.
+const EPOCH_LEN_FRESH: Duration = Duration::from_secs(3600);
+
+/// A zkLogin delegation this gateway accepted: the epoch it checked it in,
+/// and that epoch's estimated end (its start plus the epoch length). Sui
+/// ends an epoch no sooner than that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZkSeen {
+    pub epoch: u64,
+    pub until_ms: u64,
+}
+
+/// What a gateway does with a live zkLogin check (ADR 0002, Decision 3).
+#[derive(Debug, PartialEq, Eq)]
+enum ZkOutcome {
+    /// Accept, and keep the answer until the epoch's estimated end.
+    Cache(ZkSeen),
+    /// Accept this request only: the node still reports the epoch the
+    /// cached answer was for, past its estimated end.
+    ThisRequestOnly,
+    /// Accepted in an earlier epoch, refused now: the login has lapsed.
+    Expired,
+    /// Refused, with no record of accepting it.
+    BadSignature,
+}
+
+fn zk_outcome(check: LiveCheck, before: Option<ZkSeen>, epoch_len_ms: u64) -> ZkOutcome {
+    match (check.valid, before) {
+        (false, Some(_)) => ZkOutcome::Expired,
+        (false, None) => ZkOutcome::BadSignature,
+        (true, Some(z)) if check.epoch <= z.epoch => ZkOutcome::ThisRequestOnly,
+        (true, _) => ZkOutcome::Cache(ZkSeen {
+            epoch: check.epoch,
+            until_ms: check.epoch_start_ms.saturating_add(epoch_len_ms),
+        }),
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Verified {
     pub sender: Address,
     pub session_key: Vec<u8>,
     pub expires_at_ms: u64,
-    /// For a zkLogin wallet signature, the Sui epoch it was checked in. The
-    /// check holds for that epoch only.
-    pub zklogin_epoch: Option<u64>,
+    /// For a zkLogin wallet signature, the epoch it was checked in. The
+    /// answer holds until that epoch's estimated end.
+    pub zklogin: Option<ZkSeen>,
 }
 
 pub struct Verifier {
@@ -50,7 +86,7 @@ pub struct Verifier {
     clock_skew_ms: u64,
     accept_zklogin: bool,
     cache: Mutex<HashMap<Digest, Verified>>,
-    epoch: Mutex<Option<(u64, Instant)>>,
+    epoch_len: Mutex<Option<(u64, Instant)>>,
 }
 
 fn wallet_error(e: voidwire_msg_chain::Error) -> ApiError {
@@ -75,36 +111,38 @@ impl Verifier {
             clock_skew_ms,
             accept_zklogin,
             cache: Mutex::default(),
-            epoch: Mutex::default(),
+            epoch_len: Mutex::default(),
         }
     }
 
-    /// The current Sui epoch, read at most every [`EPOCH_FRESH`].
-    async fn current_epoch(&self) -> Result<u64, ApiError> {
-        if let Some((e, at)) = *self.epoch.lock().unwrap() {
-            if at.elapsed() < EPOCH_FRESH {
-                return Ok(e);
+    /// The length of a Sui epoch, read at most hourly.
+    async fn epoch_len_ms(&self) -> Result<u64, ApiError> {
+        if let Some((l, at)) = *self.epoch_len.lock().unwrap() {
+            if at.elapsed() < EPOCH_LEN_FRESH {
+                return Ok(l);
             }
         }
-        let e = self.sui.epoch().await.map_err(ApiError::upstream)?;
-        *self.epoch.lock().unwrap() = Some((e, Instant::now()));
-        Ok(e)
+        let l = self
+            .sui
+            .epoch_duration_ms()
+            .await
+            .map_err(ApiError::upstream)?;
+        *self.epoch_len.lock().unwrap() = Some((l, Instant::now()));
+        Ok(l)
     }
 
-    /// Refuses zkLogin, alone or in a multisig, unless this gateway takes it,
-    /// and returns the epoch to check it in.
-    async fn zklogin_epoch(&self, wallet_sig: &[u8]) -> Result<Option<u64>, ApiError> {
+    /// Whether a wallet signature is zkLogin, alone or in a multisig.
+    /// Refused unless this gateway takes it.
+    fn is_zklogin(&self, wallet_sig: &[u8]) -> Result<bool, ApiError> {
         if !verify::holds_zklogin(wallet_sig) {
-            return Ok(None);
+            return Ok(false);
         }
         if !self.accept_zklogin {
             return Err(ApiError::unsupported(
                 "this gateway doesn't accept zkLogin wallets",
             ));
         }
-        // Read before the check, so an epoch change during it makes the
-        // entry stale rather than overlong.
-        self.current_epoch().await.map(Some)
+        Ok(true)
     }
 
     /// Checks a `seal-session` or `session` delegation and returns its sender
@@ -117,13 +155,14 @@ impl Verifier {
     ) -> Result<Verified, ApiError> {
         let key = blake2b256(&[auth_type.as_bytes(), &[0], bytes]);
         let hit = self.cache.lock().unwrap().get(&key).cloned();
+        // A zkLogin answer past its epoch's estimated end is checked again.
+        let mut before = None;
         if let Some(v) = hit {
-            let fresh = match v.zklogin_epoch {
-                None => true,
-                Some(e) => self.accept_zklogin && self.current_epoch().await? == e,
-            };
-            if v.expires_at_ms > now && fresh {
-                return Ok(v);
+            match v.zklogin {
+                _ if v.expires_at_ms <= now => {}
+                None => return Ok(v),
+                Some(z) if now < z.until_ms && self.accept_zklogin => return Ok(v),
+                Some(z) => before = Some(z),
             }
         }
         let (sender, pk, expires, message, wallet_sig) = match auth_type {
@@ -203,10 +242,42 @@ impl Verifier {
         if expires <= now {
             return Err(ApiError::expired("delegation expired"));
         }
-        let zklogin_epoch = self.zklogin_epoch(&wallet_sig).await?;
-        if !verify::personal_message(Some(&self.sui), &sender, message.as_bytes(), &wallet_sig)
-            .await
-            .map_err(wallet_error)?
+        let mut zklogin = None;
+        if self.is_zklogin(&wallet_sig)? {
+            let check = self
+                .sui
+                .verify_personal_message_live(message.as_bytes(), &wallet_sig, &sender)
+                .await
+                .map_err(wallet_error)?;
+            match zk_outcome(check, before, self.epoch_len_ms().await?) {
+                ZkOutcome::Cache(z) => zklogin = Some(z),
+                ZkOutcome::ThisRequestOnly => {
+                    return Ok(Verified {
+                        sender,
+                        session_key: pk,
+                        expires_at_ms: expires,
+                        zklogin: before,
+                    })
+                }
+                ZkOutcome::Expired => {
+                    return Err(ApiError::expired(
+                        "the zkLogin login behind this session has lapsed: sign in again",
+                    ))
+                }
+                ZkOutcome::BadSignature => {
+                    return Err(ApiError::bad_signature(
+                        "bad wallet signature on the delegation",
+                    ))
+                }
+            }
+        } else if !verify::personal_message(
+            Some(&self.sui),
+            &sender,
+            message.as_bytes(),
+            &wallet_sig,
+        )
+        .await
+        .map_err(wallet_error)?
         {
             return Err(ApiError::bad_signature(
                 "bad wallet signature on the delegation",
@@ -216,7 +287,7 @@ impl Verifier {
             sender,
             session_key: pk,
             expires_at_ms: expires,
-            zklogin_epoch,
+            zklogin,
         };
         let mut cache = self.cache.lock().unwrap();
         if cache.len() > 100_000 {
@@ -251,7 +322,8 @@ impl Verifier {
             known::AUTH_WALLET => {
                 let a = WalletAuth::from_bcs(&env.auth.data)
                     .map_err(|x| ApiError::malformed(format!("auth data: {x}")))?;
-                self.zklogin_epoch(&a.signature).await?;
+                // Each wallet-auth message carries a new signature, checked live.
+                self.is_zklogin(&a.signature)?;
                 if verify::personal_message(Some(&self.sui), &env.sender, &digest, &a.signature)
                     .await
                     .map_err(wallet_error)?
@@ -315,5 +387,55 @@ impl Verifier {
             return Err(ApiError::bad_signature("bad request signature"));
         }
         Ok(v.sender)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u64 = 86_400_000;
+    fn check(valid: bool, epoch: u64) -> LiveCheck {
+        LiveCheck {
+            valid,
+            epoch,
+            epoch_start_ms: epoch * DAY,
+        }
+    }
+
+    #[test]
+    fn zklogin_cache_follows_the_epoch() {
+        // First check: cached until the epoch's estimated end.
+        let seen = ZkSeen {
+            epoch: 10,
+            until_ms: 11 * DAY,
+        };
+        assert_eq!(
+            zk_outcome(check(true, 10), None, DAY),
+            ZkOutcome::Cache(seen)
+        );
+        // Past the estimate, the node still reports epoch 10: this request only.
+        assert_eq!(
+            zk_outcome(check(true, 10), Some(seen), DAY),
+            ZkOutcome::ThisRequestOnly
+        );
+        // The next epoch: cached again until its end.
+        assert_eq!(
+            zk_outcome(check(true, 11), Some(seen), DAY),
+            ZkOutcome::Cache(ZkSeen {
+                epoch: 11,
+                until_ms: 12 * DAY
+            })
+        );
+        // Refused after being accepted: the login lapsed.
+        assert_eq!(
+            zk_outcome(check(false, 11), Some(seen), DAY),
+            ZkOutcome::Expired
+        );
+        // Refused with no record: a bad signature.
+        assert_eq!(
+            zk_outcome(check(false, 10), None, DAY),
+            ZkOutcome::BadSignature
+        );
     }
 }

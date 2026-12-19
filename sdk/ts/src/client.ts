@@ -226,6 +226,18 @@ export class VoidwireMsgClient {
     }
   }
 
+  /**
+   * Under a zkLogin session, a gateway's `expired` or `bad_signature` on the
+   * session means its login has lapsed: past max_epoch, or Sui dropped the
+   * provider key (ADR 0002, Decision 3). Drops the session, so the app signs in again.
+   */
+  #zkLoginLapsed(code: string | undefined): boolean {
+    if (code !== 'expired' && code !== 'bad_signature') return false;
+    if (!this.session || !holdsZkLogin(sessionWalletSignature(this.session))) return false;
+    this.session = undefined;
+    return true;
+  }
+
   #requireSession(): SessionAuthority {
     if (!this.sessionValid) throw new SessionExpiredError();
     return this.session!;
@@ -521,6 +533,12 @@ export class VoidwireMsgClient {
           }
           return this.#deliverOnce(msgId, true);
         }
+        // The zkLogin login behind the session lapsed. The message waits for the next sign-in.
+        if (this.#zkLoginLapsed(err.code)) {
+          const error = { code: 'session_expired', message: `${err.message}. Sign in again.` };
+          this.outbox.update(msgId, { error });
+          return { msgId, state: 'queued', error };
+        }
         // Just after create, the gateway may not have the Thread yet (7.2). Ask once more.
         if (!retry && err.code === 'not_member') {
           await sleep(NOT_MEMBER_RETRY_MS);
@@ -555,7 +573,10 @@ export class VoidwireMsgClient {
   async #history(threadId: string, q: HistoryQuery) {
     const ctx = await this.#readCtx(threadId);
     const { http, gatewayId } = await this.#readHttp(ctx.thread);
-    const page = await http.threadMessages(ctx.thread.threadId, { limit: 50, ...q }, this.#authorizer(gatewayId));
+    const page = await http.threadMessages(ctx.thread.threadId, { limit: 50, ...q }, this.#authorizer(gatewayId)).catch((e) => {
+      if (e instanceof GatewayError && this.#zkLoginLapsed(e.code)) throw new SessionExpiredError();
+      throw e;
+    });
     const opened = await Promise.all(page.messages.map(async (m) => readMessageRecord(m.record, await this.#sealMeta(m), ctx)));
     // The same (sender, msg_id) can sit in two terms after a move. Keep the earliest (5.5).
     const seen = new Set<string>();
@@ -654,7 +675,10 @@ export class VoidwireMsgClient {
           handlers.forEach((h) => h.onThread?.(f));
         },
         onState: (st, d) => handlers.forEach((h) => h.onState?.(st, d)),
-        onError: (f) => handlers.forEach((h) => h.onError?.(f)),
+        onError: (f) => {
+          const lapsed = this.#zkLoginLapsed(f.code);
+          handlers.forEach((h) => h.onError?.(lapsed ? { ...f, code: 'session_expired' } : f));
+        },
         onEnded: (threadId, f) => handlers.forEach((h) => h.onEnded?.(threadId, f)),
       },
     }).connect();
