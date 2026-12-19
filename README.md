@@ -4,7 +4,7 @@ End-to-end encrypted, batched messaging for Sui apps, stored on Walrus.
 
 This repository holds the Voidwire Msg protocol and a working implementation of it:
 
-- **TypeScript SDK** (`@voidwire/msg-sdk`). Apps use it to send and read messages.
+- **TypeScript SDK** (`@voidwirexyz/msg-sdk`). Apps use it to send and read messages.
 - **Rust gateway** (`voidwire-msg`). It accepts messages, serves them live, and stores them on Walrus.
 - **Move package** (`voidwire_msg`). It records threads, members, keys and stored quilts on Sui.
 - **Demo dapp**. A forum-style React app built on the SDK.
@@ -78,7 +78,7 @@ docker compose up -d --build    # Sui localnet, publish, gateways on :8080 and :
 
 ```ts
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
-import { DevThreadRegistry, keypairWallet, VoidwireMsgClient } from '@voidwire/msg-sdk';
+import { DevThreadRegistry, keypairWallet, VoidwireMsgClient } from '@voidwirexyz/msg-sdk';
 
 const registry = new DevThreadRegistry(); // dev-mode threads and keys, in memory
 const kp = Ed25519Keypair.generate();

@@ -1,4 +1,4 @@
-// @voidwire/msg-sdk: TypeScript client for Voidwire Msg (spec/voidwire-msg-spec.md, Draft v0.5).
+// @voidwirexyz/msg-sdk: TypeScript client for Voidwire Msg (spec/voidwire-msg-spec.md, Draft v0.5).
 
 export { VoidwireMsgClient, NoGatewayUrlError, SessionExpiredError, BundleTooLargeError, GatewayProofError } from './client.ts';
 export type { VoidwireMsgClientOptions, SendInput, SendResult, SubscribeHandlers, WalrusItem } from './client.ts';

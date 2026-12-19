@@ -14,7 +14,7 @@
   "dependencies": {
     "@bokuweb/zstd-wasm": "^0.0.28",
     "@mysten/sui": "^3.2.0",
-    "@voidwire/msg-sdk": "*",
+    "@voidwirexyz/msg-sdk": "*",
     "react": "^19.3.1",
     "react-dom": "^19.3.0"
   },

@@ -1,5 +1,5 @@
 {
-  "name": "@voidwire/msg-sdk",
+  "name": "@voidwirexyz/msg-sdk",
   "version": "0.1.0",
   "description": "TypeScript client SDK for Voidwire Msg: batched, end-to-end encrypted messaging on Walrus and Sui",
   "license": "MIT",
