@@ -296,6 +296,9 @@ export class BadKeyError extends Error {
   }
 }
 
+/** How long a refused key version stays refused without asking again (getKey). */
+const DENIED_TTL_MS = 30_000;
+
 export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
   const pkg = normalizeId(opts.packageId);
   const original = normalizeId(opts.originalPackageId ?? opts.packageId);
@@ -313,6 +316,18 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
   const knownServers = new Set([...opts.seal.servers.map((s) => normalizeId(s.objectId)), ...(opts.seal.pastServers ?? []).map((s) => normalizeId(s))]);
   const cache = new Map<string, ThreadInfo>();
   const deks = new Map<string, Bytes>();
+  /**
+   * Key versions this reader was just refused, and lookups in flight. A reader
+   * who isn't a member opens a page of history as one refusal per key
+   * version, not one per message: each refusal costs Sui reads and a Seal
+   * session. A refusal is kept for DENIED_TTL_MS, or until the thread is
+   * read again with `refresh`.
+   */
+  const denied = new Map<string, { atMs: number; err: NoAccessError }>();
+  const fetching = new Map<string, Promise<Bytes>>();
+  const forgetDenied = (threadId: string) => {
+    for (const k of denied.keys()) if (k.startsWith(`${threadId}:`)) denied.delete(k);
+  };
   const sealClients = new Map<string, any>();
   let sealSession: { key: any; expiresAtMs: number } | undefined;
 
@@ -519,6 +534,7 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     async getThread(threadId, o = {}) {
       const id = normalizeId(threadId);
       if (!o.refresh && cache.has(id)) return cache.get(id)!;
+      if (o.refresh) forgetDenied(id);
       const res = await opts.client.getObject({ objectId: id, include: { content: true } });
       if (!res.object?.content) throw new Error(`thread ${id} not found`);
       if (!isThreadType(res.object.type)) throw new Error(`${id} is a ${res.object.type ?? 'object of unknown type'}, not this package's ${threadType}`);
@@ -628,46 +644,63 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
       const cacheKey = `${thread.threadId}:${v}`;
       const hit = deks.get(cacheKey);
       if (hit) return hit;
-      if (v < 0 || v >= thread.keyCount) throw new NoAccessError(`thread has no key version ${v}`);
-      const { encryptedKey, createdBy } = await readKeyVersion(thread, v);
-      const bad = (reason: string) => new BadKeyError(thread.threadId, v, createdBy, reason);
-
-      // Ask only servers the registry has listed (5.4).
-      const S = await import('@mysten/seal');
-      let services: string[];
-      try {
-        services = (S.EncryptedObject.parse(encryptedKey).services as [string, number][]).map(([id]) => normalizeId(id));
-      } catch (e) {
-        throw bad(`not a Seal ciphertext: ${(e as Error).message}`);
+      const no = denied.get(cacheKey);
+      if (no && Date.now() - no.atMs < DENIED_TTL_MS) throw no.err;
+      let p = fetching.get(cacheKey);
+      if (!p) {
+        p = fetchKey(thread, v, cacheKey)
+          .catch((e) => {
+            if (e instanceof NoAccessError) denied.set(cacheKey, { atMs: Date.now(), err: e });
+            throw e;
+          })
+          .finally(() => fetching.delete(cacheKey));
+        fetching.set(cacheKey, p);
       }
-      const unknown = services.filter((id) => !knownServers.has(id));
-      if (unknown.length) throw bad(`encrypted to key servers the registry doesn't list: ${[...new Set(unknown)].join(', ')}`);
-
-      const sessionKey = await sealSessionKey();
-      const tx = new Transaction();
-      const sealId = tx.pure.vector('u8', sealIdentity(thread.threadId, v));
-      // A `members-ou` thread: seal_approve for a listed address, else through an attached OU whose board they're on.
-      // An `ou` thread: always through its OU (6.1).
-      const via = isMembersOu(thread) || isOu(thread) ? await sealApprovalOu(thread, sessionKey.getAddress()) : undefined;
-      if (via) tx.moveCall({ target: target(isOu(thread) ? MOVE.sealApproveOu : MOVE.sealApproveMembersOu), arguments: [sealId, tx.object(thread.threadId), tx.object(via)] });
-      else tx.moveCall({ target: target(MOVE.sealApprove), arguments: [sealId, tx.object(thread.threadId)] });
-      const txBytes = await tx.build({ client: opts.client, onlyTransactionKind: true });
-      let dek: Bytes;
-      try {
-        dek = asBytes(await (await seal(services)).decrypt({ data: encryptedKey, sessionKey, txBytes }));
-      } catch (e) {
-        if (e instanceof S.NoAccessError) throw new NoAccessError(`Seal refused the key: ${(e as Error).message}`);
-        // The ciphertext itself is bad. Anything else, such as a key server being down, passes on as is: rotating wouldn't help.
-        if (e instanceof S.InvalidCiphertextError || e instanceof S.DecryptionError || e instanceof S.InvalidThresholdError || e instanceof S.UnsupportedFeatureError) {
-          throw bad((e as Error).message);
-        }
-        throw e;
-      }
-      if (dek.length !== 32) throw bad(`the key is ${dek.length} bytes, not 32`);
-      deks.set(cacheKey, dek);
-      return dek;
+      return p;
     },
   };
+
+  async function fetchKey(thread: ThreadInfo, v: number, cacheKey: string): Promise<Bytes> {
+    if (v < 0 || v >= thread.keyCount) throw new NoAccessError(`thread has no key version ${v}`);
+    const { encryptedKey, createdBy } = await readKeyVersion(thread, v);
+    const bad = (reason: string) => new BadKeyError(thread.threadId, v, createdBy, reason);
+
+    // Ask only servers the registry has listed (5.4).
+    const S = await import('@mysten/seal');
+    let services: string[];
+    try {
+      services = (S.EncryptedObject.parse(encryptedKey).services as [string, number][]).map(([id]) => normalizeId(id));
+    } catch (e) {
+      throw bad(`not a Seal ciphertext: ${(e as Error).message}`);
+    }
+    const unknown = services.filter((id) => !knownServers.has(id));
+    if (unknown.length) throw bad(`encrypted to key servers the registry doesn't list: ${[...new Set(unknown)].join(', ')}`);
+
+    const sessionKey = await sealSessionKey();
+    const tx = new Transaction();
+    const sealId = tx.pure.vector('u8', sealIdentity(thread.threadId, v));
+    // A `members-ou` thread: seal_approve for a listed address, else through an attached OU whose board they're on.
+    // An `ou` thread: always through its OU (6.1).
+    const via = isMembersOu(thread) || isOu(thread) ? await sealApprovalOu(thread, sessionKey.getAddress()) : undefined;
+    if (via) tx.moveCall({ target: target(isOu(thread) ? MOVE.sealApproveOu : MOVE.sealApproveMembersOu), arguments: [sealId, tx.object(thread.threadId), tx.object(via)] });
+    else tx.moveCall({ target: target(MOVE.sealApprove), arguments: [sealId, tx.object(thread.threadId)] });
+    const txBytes = await tx.build({ client: opts.client, onlyTransactionKind: true });
+    let dek: Bytes;
+    try {
+      dek = asBytes(await (await seal(services)).decrypt({ data: encryptedKey, sessionKey, txBytes }));
+    } catch (e) {
+      if (e instanceof S.NoAccessError) throw new NoAccessError(`Seal refused the key: ${(e as Error).message}`);
+      // The ciphertext itself is bad. Anything else, such as a key server being down, passes on as is: rotating wouldn't help.
+      if (e instanceof S.InvalidCiphertextError || e instanceof S.DecryptionError || e instanceof S.InvalidThresholdError || e instanceof S.UnsupportedFeatureError) {
+        throw bad((e as Error).message);
+      }
+      throw e;
+    }
+    if (dek.length !== 32) throw bad(`the key is ${dek.length} bytes, not 32`);
+    deks.set(cacheKey, dek);
+    denied.delete(cacheKey);
+    return dek;
+  }
 
   const exec = () => {
     if (!opts.executor) throw new Error('thread transactions need an executor');
@@ -897,6 +930,7 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
       tx.moveCall({ target: target(MOVE.leave), arguments: [tx.object(threadId), tx.object.clock()] });
       await exec().execute(tx);
       for (const k of deks.keys()) if (k.startsWith(`${normalizeId(threadId)}:`)) deks.delete(k);
+      forgetDenied(normalizeId(threadId));
       await source.getThread(threadId, { refresh: true });
     },
     async addAdmins(threadId, addresses) {

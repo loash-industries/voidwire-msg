@@ -6,9 +6,9 @@ import { bcs } from '@mysten/sui/bcs';
 import { fromBase64 } from '@mysten/sui/utils';
 import { describe, expect, it, vi } from 'vitest';
 import { idBytes, normalizeId } from '../src/bytes.ts';
-import { memberAt, type Membership } from '../src/threads/types.ts';
+import { memberAt, type Membership, NoAccessError } from '../src/threads/types.ts';
 import { deriveThreadId, KeyVersionLayout, ouThreadNonce, suiThreads, ThreadLayout, type TxExecutor } from '../src/threads/sui.ts';
-import { FAKE_SEAL_SERVER } from './helpers/seal-stub.ts';
+import { FAKE_SEAL_SERVER, fakeCiphertext } from './helpers/seal-stub.ts';
 
 vi.mock('@mysten/seal', async (orig) => (await import('./helpers/seal-stub.ts')).sealStub(orig));
 
@@ -26,7 +26,7 @@ const T0 = 1_000_000;
 type FakeThread = { scope: string; ou?: string; creator: string; createdAt: number; keyCount?: number };
 
 /** A Sui client holding `threads`. Each thread's keys table is its ID + 1; key versions record `recordedEpoch`. */
-function fakeClient(o: { threads: Record<string, FakeThread>; boards?: Record<string, string[]>; epochs?: Record<string, bigint>; recordedEpoch?: bigint | null }) {
+function fakeClient(o: { threads: Record<string, FakeThread>; boards?: Record<string, string[]>; epochs?: Record<string, bigint>; recordedEpoch?: bigint | null; encryptedKey?: Uint8Array }) {
   const boards = o.boards ?? {};
   const keysOf = (t: string) => normalizeId(`0x${(BigInt(t) + 1n).toString(16)}`);
   const threadBcs = (tid: string, t: FakeThread) =>
@@ -53,6 +53,7 @@ function fakeClient(o: { threads: Record<string, FakeThread>; boards?: Record<st
   };
   return {
     simulated: 0,
+    keyReads: 0,
     async getObject({ objectId }: { objectId: string }) {
       const obj = object(objectId);
       if (!obj) throw new Error('object not found');
@@ -63,8 +64,9 @@ function fakeClient(o: { threads: Record<string, FakeThread>; boards?: Record<st
     },
     async getDynamicField({ parentId, name }: { parentId: string; name: { type: string; bcs: Uint8Array } }) {
       if (name.type !== 'u32' || !Object.keys(o.threads).some((t) => keysOf(t) === normalizeId(parentId))) throw new Error('dynamic field not found');
+      this.keyReads++;
       const value = KeyVersionLayout.serialize({
-        encrypted_key: [1, 2, 3],
+        encrypted_key: o.encryptedKey ?? [1, 2, 3],
         created_at_ms: BigInt(T0),
         created_by: ALICE,
         ou_epoch: o.recordedEpoch === undefined ? 3n : o.recordedEpoch,
@@ -254,5 +256,33 @@ describe('finding an OU thread by its nonce (5.4, 6.1)', () => {
     const nonce = ouThreadNonce(OU, 'social');
     const client = fakeClient({ threads: { [deriveThreadId(REGISTRY, PKG, BOB, nonce)]: { scope: 'ou', ou: OTHER_OU, creator: BOB, createdAt: T0 } }, boards });
     expect(await backend(client).findOuThreads!(OU, [BOB], nonce)).toEqual([]);
+  });
+});
+
+describe('keys: a reader without access (8.2)', () => {
+  // No session and no wallet: Seal can't be asked, so every key is refused.
+  const setup = async () => {
+    const S = await import('@mysten/seal');
+    const encryptedKey = fakeCiphertext(S, { packageId: PKG, id: '0x00', services: [FAKE_SEAL_SERVER], threshold: 1, data: new Uint8Array(32) });
+    const client = fakeClient({ threads: { [THREAD]: { scope: 'ou', ou: OU, creator: ALICE, createdAt: T0 } }, boards, encryptedKey });
+    const b = backend(client);
+    return { client, b, t: await b.source.getThread(THREAD) };
+  };
+
+  it('asks once for a page of messages under one key version', async () => {
+    const { client, b, t } = await setup();
+    const results = await Promise.allSettled(Array.from({ length: 50 }, () => b.keys.getKey(t, 0)));
+    expect(results.every((r) => r.status === 'rejected' && r.reason instanceof NoAccessError)).toBe(true);
+    expect(client.keyReads).toBe(1);
+  });
+
+  it('keeps the refusal for the next page, and asks again after a refresh', async () => {
+    const { client, b, t } = await setup();
+    await expect(b.keys.getKey(t, 0)).rejects.toBeInstanceOf(NoAccessError);
+    await expect(b.keys.getKey(t, 0)).rejects.toBeInstanceOf(NoAccessError);
+    expect(client.keyReads).toBe(1);
+    const fresh = await b.source.getThread(THREAD, { refresh: true });
+    await expect(b.keys.getKey(fresh, 0)).rejects.toBeInstanceOf(NoAccessError);
+    expect(client.keyReads).toBe(2);
   });
 });
