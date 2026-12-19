@@ -28,6 +28,8 @@ export type ThreadInfo = {
   ous?: OuAttachment[];
   /** `members-ou` threads: the Table<u32, VecMap<ID, u64>> of each key version's OU epochs (6.1). */
   keyOuEpochsTableId?: string;
+  /** `ou` threads: the OU whose board are the members, from `scope_data` (6.1). */
+  ou?: string;
   /**
    * An app-side label. v1 has nowhere to store a thread name (the `thread-meta`
    * kind is reserved for phase 2), so this comes from the app, never the chain.
@@ -102,6 +104,7 @@ export interface KeyProvider {
 }
 
 export type CreateThreadInput = {
+  /** Listed members. Empty for an `ou` thread. */
   members: string[];
   admins?: string[];
   /** The home gateway's ID: from /v1/info of the gateway URL the thread will publish to. */
@@ -113,6 +116,17 @@ export type CreateThreadInput = {
    * this a `members-ou` thread, which needs the upgraded package (6.1).
    */
   ous?: string[];
+  /**
+   * An Armature OU whose board are the members, and the only ones: an `ou`
+   * thread, with no listed members or admins. The creator must be on the board
+   * (6.1). Not with `members`, `admins` or `ous`.
+   */
+  ou?: string;
+  /**
+   * The nonce the thread ID derives from (5.4). Random by default. A fixed one,
+   * such as `ouThreadNonce(ou)`, lets others find the thread from its creator.
+   */
+  nonce?: bigint;
 };
 
 export interface ThreadAdmin {
@@ -148,4 +162,10 @@ export interface ThreadBackend {
   prepareToSend?(thread: ThreadInfo): Promise<ThreadInfo>;
   /** Checks IDs before attaching them as OUs: each must be exactly the deployment's `ou::OU` (6.1). */
   describeOus?(ous: string[], address?: string): Promise<OuCheck[]>;
+  /**
+   * `ou` threads made with `nonce`, by any of `creators`, oldest first. Thread
+   * IDs derive from creator and nonce, so this reads those IDs and keeps the
+   * `ou` threads of exactly this OU (5.4, 6.1).
+   */
+  findOuThreads?(ou: string, creators: string[], nonce: bigint): Promise<ThreadInfo[]>;
 }

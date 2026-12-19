@@ -43,6 +43,7 @@ export {
   keypairExecutor,
   fromDeployment,
   deriveThreadId,
+  ouThreadNonce,
   sealIdentity,
   TESTNET_SEAL_SERVERS,
   TESTNET_SEAL_THRESHOLD,

@@ -20,13 +20,20 @@
 // come from one simulated call to armature::ou, so the SDK doesn't depend on
 // Armature's internal layout. Calls that record epochs take an OuEpochs built in
 // the same transaction: ou_epochs_new, then ou_epochs_add per attached OU (6.1).
+//
+// An `ou` thread belongs to one OU: its board are the members, and nobody else.
+// Only a board member can create one, and it has no admins or listed members.
+// The OU is the thread's `scope_data`, and each key version records the OU's
+// `encrypt_epoch`, so a board removal makes the key stale. Calls pass the OU
+// object: create_ou, rotate_key_ou and seal_approve_ou (6.1).
 
 import { bcs } from '@mysten/sui/bcs';
 import { Transaction } from '@mysten/sui/transactions';
 import { deriveObjectID, normalizeStructTag } from '@mysten/sui/utils';
 import type { SessionAuthority, WalletSigner } from '../auth.ts';
 import { createSealSessionDelegation } from '../auth.ts';
-import { asBytes, type Bytes, concat, idBytes, normalizeId, randomBytes, toHex, u32le } from '../bytes.ts';
+import { asBytes, type Bytes, concat, idBytes, normalizeId, randomBytes, toHex, u32le, utf8 } from '../bytes.ts';
+import { blake2b256, domain } from '../hash.ts';
 import { newKey } from '../cipher.ts';
 import { ThreadField, ThreadScope } from '../names.ts';
 import {
@@ -56,6 +63,10 @@ export const MOVE = {
   rotateKey: 'thread::rotate_key',
   setGateway: 'thread::set_gateway',
   sealApprove: 'thread::seal_approve',
+  // `ou` threads (6.1).
+  createOu: 'thread::create_ou',
+  rotateKeyOu: 'thread::rotate_key_ou',
+  sealApproveOu: 'thread::seal_approve_ou',
   // `members-ou` threads, added by a package upgrade (6.1).
   ouEpochsNew: 'thread::ou_epochs_new',
   ouEpochsAdd: 'thread::ou_epochs_add',
@@ -254,6 +265,17 @@ export function deriveThreadId(registryId: string, originalPackageId: string, cr
 }
 
 /**
+ * The nonce of an OU's `name` thread: blake2b("voidwire-msg/v1/ou-thread" ‖ ou ‖
+ * name), its first 8 bytes as a little-endian u64. A board member who creates the
+ * thread with it lets anyone find it with `findOuThreads(ou, board, nonce)`,
+ * without an indexer. `name` tells apart threads of one OU, e.g. "social".
+ */
+export function ouThreadNonce(ou: string, name = 'default'): bigint {
+  const h = blake2b256(domain('ou-thread'), idBytes(ou), utf8.encode(name));
+  return new DataView(h.buffer, h.byteOffset, 8).getBigUint64(0, true);
+}
+
+/**
  * Aborts that mean another member's transaction landed first: a rotation took the
  * key version, or an admin changed the attached OUs. Re-read the thread and retry.
  */
@@ -350,6 +372,12 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
 
   const isNotFound = (e: unknown) => /not.?found|does not exist|NotFound/i.test(String((e as Error)?.message ?? e));
   const isMembersOu = (t: ThreadInfo) => t.scope === ThreadScope.MembersOu;
+  const isOu = (t: ThreadInfo) => t.scope === ThreadScope.Ou;
+  /** The OU of an `ou` thread. */
+  const ouOf = (t: ThreadInfo): string => {
+    if (!t.ou) throw new Error(`thread ${t.threadId} is not an ou thread`);
+    return t.ou;
+  };
   const fieldName = (name: string) => ({ type: '0x1::string::String', bcs: bcs.string().serialize(name).toBytes() });
   const periodsOf = (ps: any[]): MemberPeriod[] =>
     ps.map((p) => ({ addedAtMs: Number(p.added_at_ms), ...(p.removed_at_ms == null ? {} : { removedAtMs: Number(p.removed_at_ms) }) }));
@@ -510,6 +538,12 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
         membersTableId: normalizeId(t.members.id),
         label: cache.get(id)?.label,
       };
+      if (t.scope === ThreadScope.Ou) {
+        // scope_data is the OU's ID, as object::id(ou).to_bytes() (6.1).
+        if (info.scopeData.length !== 32) throw new Error(`ou thread ${id} has ${info.scopeData.length} bytes of scope_data, not an ID`);
+        info.ou = normalizeId(info.scopeData);
+        if (o.refresh) for (const k of ouCache.keys()) if (k.startsWith(`${info.ou}|`)) ouCache.delete(k);
+      }
       if (t.scope === ThreadScope.MembersOu) {
         Object.assign(info, await readThreadOus(id));
         // A refresh re-reads boards and epochs too, e.g. after a gateway's stale_key (7.2).
@@ -520,6 +554,19 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     },
     async membership(thread, address): Promise<Membership> {
       if (thread.scope === ThreadScope.Members) return addressMembership(thread, address);
+      if (isOu(thread)) {
+        // The board now, for the thread's whole life: tenures count roster versions, not time,
+        // so someone not on the board now may have been earlier, and is uncertain (6.1, 8.2).
+        const ou = ouOf(thread);
+        let onBoard: boolean | undefined;
+        try {
+          onBoard = (await ouStatus([ou], address)).get(ou)?.onBoard;
+        } catch (e) {
+          return { status: 'unknown', reason: `couldn't check the OU board: ${(e as Error).message}` };
+        }
+        const life: MemberPeriod[] = [{ addedAtMs: thread.createdAtMs ?? 0 }];
+        return onBoard ? { status: 'member', periods: life, via: ou } : { status: 'not-member', periods: [], uncertain: life };
+      }
       if (!isMembersOu(thread)) return { status: 'unknown', reason: `scope ${thread.scope} needs an OU check` };
       // Listed address, or the board of an OU attached at the time (6.1, 8.2). Boards are known
       // only now: an OU whose board they aren't on now leaves its periods uncertain, not excluded.
@@ -564,6 +611,11 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
 
   /** The OU to approve through, or undefined to use seal_approve as a listed address. */
   async function sealApprovalOu(thread: ThreadInfo, address: string): Promise<string | undefined> {
+    if (isOu(thread)) {
+      const m = await source.membership(thread, address);
+      if (m.status === 'member') return ouOf(thread);
+      throw new NoAccessError(m.status === 'unknown' ? m.reason : 'not on the board of the thread\'s OU');
+    }
     const direct = await addressMembership(thread, address);
     if (direct.status === 'member') return undefined;
     const m = await source.membership(thread, address);
@@ -594,9 +646,10 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
       const sessionKey = await sealSessionKey();
       const tx = new Transaction();
       const sealId = tx.pure.vector('u8', sealIdentity(thread.threadId, v));
-      // A `members-ou` thread: seal_approve for a listed address, else through an attached OU whose board they're on (6.1).
-      const via = isMembersOu(thread) ? await sealApprovalOu(thread, sessionKey.getAddress()) : undefined;
-      if (via) tx.moveCall({ target: target(MOVE.sealApproveMembersOu), arguments: [sealId, tx.object(thread.threadId), tx.object(via)] });
+      // A `members-ou` thread: seal_approve for a listed address, else through an attached OU whose board they're on.
+      // An `ou` thread: always through its OU (6.1).
+      const via = isMembersOu(thread) || isOu(thread) ? await sealApprovalOu(thread, sessionKey.getAddress()) : undefined;
+      if (via) tx.moveCall({ target: target(isOu(thread) ? MOVE.sealApproveOu : MOVE.sealApproveMembersOu), arguments: [sealId, tx.object(thread.threadId), tx.object(via)] });
       else tx.moveCall({ target: target(MOVE.sealApprove), arguments: [sealId, tx.object(thread.threadId)] });
       const txBytes = await tx.build({ client: opts.client, onlyTransactionKind: true });
       let dek: Bytes;
@@ -634,7 +687,12 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
   }
 
   const rotateCall = (t: ThreadInfo) => (tx: Transaction, version: number, enc: Bytes) =>
-    isMembersOu(t)
+    isOu(t)
+      ? tx.moveCall({
+          target: target(MOVE.rotateKeyOu),
+          arguments: [tx.object(t.threadId), tx.object(ouOf(t)), tx.pure.u32(version), tx.pure.vector('u8', enc), tx.object.clock()],
+        })
+      : isMembersOu(t)
       ? tx.moveCall({
           target: target(MOVE.rotateKeyMembersOu),
           arguments: [tx.object(t.threadId), tx.pure.u32(version), ouEpochs(tx, attachedOus(t)), tx.pure.vector('u8', enc), tx.object.clock()],
@@ -654,12 +712,21 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     return undefined;
   }
 
+  /** `ou`: the OU's epoch passed the one recorded for the latest key, or none was (6.1). */
+  async function staleOuThread(t: ThreadInfo): Promise<string | undefined> {
+    const ou = ouOf(t);
+    const [{ ouEpoch }, now] = await Promise.all([readKeyVersion(t, t.keyCount - 1), ouStatus([ou])]);
+    if (ouEpoch === undefined) return `OU ${ou} has no epoch recorded for the latest key`;
+    if (now.get(ou)!.epoch > ouEpoch) return `OU ${ou} removed board members`;
+    return undefined;
+  }
+
   /** Why the thread needs a new key before anyone sends, or undefined if it doesn't (5.4, 8.1). */
   async function needsRotation(t: ThreadInfo): Promise<string | undefined> {
     if (t.keyCount === 0) return 'no key yet';
     if (t.rotationDue) return 'a member left';
-    if (isMembersOu(t)) {
-      const stale = await staleOu(t);
+    if (isMembersOu(t) || isOu(t)) {
+      const stale = await (isOu(t) ? staleOuThread(t) : staleOu(t));
       if (stale) return stale;
     }
     try {
@@ -692,12 +759,60 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     }
   }
 
+  /** `create` for an `ou` thread: create_ou, with no admins or listed members (6.1). */
+  async function createOu(registry: string, me: string, input: CreateThreadInput): Promise<ThreadInfo> {
+    const ou = normalizeId(input.ou!);
+    if (input.members.length || input.admins?.length || input.ous?.length) {
+      throw new Error("an ou thread's members are its OU's board: pass no members, admins or ous");
+    }
+    const [check] = await describeOus([ou], me);
+    if (!check.ok) throw new Error(check.reason);
+    if (!check.onBoard) throw new Error(`only a board member of ${ou} can create its thread`);
+    const nonce = input.nonce ?? randomNonce();
+    const threadId = deriveThreadId(registry, original, me, nonce);
+    const dek = newKey();
+    const enc = await encryptKey(threadId, 0, dek);
+    const tx = new Transaction();
+    tx.moveCall({
+      target: target(MOVE.createOu),
+      arguments: [tx.object(registry), tx.pure.u64(nonce), tx.object(ou), tx.pure.vector('u8', enc), tx.pure.id(normalizeId(input.gateway)), tx.object.clock()],
+    });
+    const { created } = await exec().execute(tx);
+    const made = created.find((o) => isThreadType(o.type));
+    if (made && normalizeId(made.objectId) !== threadId) {
+      throw new Error(`created thread ${made.objectId}, but derived ${threadId}: key 0 is encrypted to the wrong identity`);
+    }
+    deks.set(`${threadId}:0`, dek);
+    const info = await source.getThread(threadId, { refresh: true });
+    info.label = input.label;
+    return info;
+  }
+
+  async function findOuThreads(ou: string, creators: string[], nonce: bigint): Promise<ThreadInfo[]> {
+    if (!opts.threadRegistryId) throw new Error('finding threads needs threadRegistryId (thread_registry_id in deployment.json)');
+    const registry = normalizeId(opts.threadRegistryId);
+    const want = normalizeId(ou);
+    const ids = [...new Set(creators.map((c) => deriveThreadId(registry, original, c, nonce)))];
+    const found: ThreadInfo[] = [];
+    // getObjects takes at most 50 IDs a call.
+    for (let i = 0; i < ids.length; i += 50) {
+      const { objects } = await opts.client.getObjects({ objectIds: ids.slice(i, i + 50) });
+      const live = ids.slice(i, i + 50).filter((_, j) => !(objects[j] instanceof Error) && isThreadType((objects[j] as any)?.type));
+      for (const id of live) {
+        const t = await source.getThread(id, { refresh: true });
+        if (t.scope === ThreadScope.Ou && t.ou === want) found.push(t);
+      }
+    }
+    return found.sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
+  }
+
   const admin: ThreadAdmin = {
     async create(input: CreateThreadInput) {
       if (!opts.threadRegistryId) throw new Error('creating threads needs threadRegistryId (thread_registry_id in deployment.json)');
       const registry = normalizeId(opts.threadRegistryId);
       const ex = exec();
       const me = normalizeId(ex.address);
+      if (input.ou !== undefined) return createOu(registry, me, input);
       // The package adds nobody implicitly. A creator left out of `members` would know
       // key 0, so the thread would start with a rotation due. This SDK lists the
       // creator as a member and an admin, so the thread can be managed (6.1).
@@ -707,7 +822,7 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
       if (ous.length > MAX_THREAD_OUS) throw new Error(`a thread takes at most ${MAX_THREAD_OUS} OUs, not ${ous.length}`);
       if (ous.length) await assertOus(ous);
       for (let attempt = 0; ; attempt++) {
-        const nonce = randomNonce();
+        const nonce = input.nonce ?? randomNonce();
         const threadId = deriveThreadId(registry, original, me, nonce);
         const dek = newKey();
         const enc = await encryptKey(threadId, 0, dek);
@@ -731,7 +846,7 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
           ({ created } = await ex.execute(tx));
         } catch (e) {
           // A used nonce fails in derived_object::claim. Random u64s don't collide in practice; try one more.
-          if (attempt === 0 && e instanceof MoveAbortError && /derived_object|claim/i.test(e.message)) continue;
+          if (attempt === 0 && input.nonce === undefined && e instanceof MoveAbortError && /derived_object|claim/i.test(e.message)) continue;
           throw e;
         }
         const made = created.find((o) => isThreadType(o.type));
@@ -838,8 +953,9 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     keys,
     admin,
     // Rotates first when the thread has no key, a member left, an attached OU's epoch moved, or the
-    // latest key won't open (5.4, 6.1, 8.1). This backend creates and sends to `members` and `members-ou` threads.
+    // latest key won't open (5.4, 6.1, 8.1). This backend creates and sends to `members`, `ou` and `members-ou` threads.
     prepareToSend: (thread) => rotateIfNeeded(thread.threadId, thread),
     describeOus,
+    findOuThreads,
   };
 }

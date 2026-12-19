@@ -430,6 +430,8 @@ A rotation names the key version it creates. If two members rotate at once, the 
 
 Keys belong to the thread, not the gateway, so moving a thread to another gateway doesn't rotate anything.
 
+An app can give an OU a thread that others find without an indexer. A board member creates it as an `ou` thread with the nonce `u64_le(blake2b("voidwire-msg/v1/ou-thread" ‖ ou_id ‖ utf8(name))[0..8])`, where `name` tells the OU's threads apart, such as `social`. Anyone can then derive the candidate IDs from the OU's board, current and former members alike, and read them in one batch. Only a board member can call `create_ou`, so only the OU's own board can make a thread that passes this check. A reader keeps only `ou` threads whose `scope_data` is this OU, and takes the oldest if more than one board member made one. Each creator can claim a given nonce once, so each has at most one such thread per name.
+
 ### 5.5 Stored messages and positions
 
 ```rust
@@ -1859,7 +1861,7 @@ These are fixed when M0 ends and never change afterwards, even if the product is
 | Record magic | `0x534d` ("SM") |
 | Record framing format | `1` |
 | Domain separator prefix | `voidwire-msg/v1/` |
-| Domain separators | `envelope`, `request`, `chunk`, `gateway-url`, `tag/thread`, `tag/address`, `tag/ou` |
+| Domain separators | `envelope`, `request`, `chunk`, `gateway-url`, `tag/thread`, `tag/address`, `tag/ou`, `ou-thread` |
 | Delegation text first line | `Voidwire Msg session` |
 | Pack patch names | `p` followed by a decimal pack index |
 | Chunk patch names | `m` followed by base64url(`msg_id`), `.` and a decimal index |

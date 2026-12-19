@@ -286,6 +286,14 @@ export class VoidwireMsgClient {
       if (!a.addOus) throw new Error('this backend has no OU members');
       return a.addOus(threadId, ous);
     },
+    /**
+     * An OU's `ou` threads made with `nonce` by any of `creators`, oldest first. Pass
+     * the OU's board, past members included, and `ouThreadNonce(ou, name)` (6.1).
+     */
+    findOu: (ou: string, creators: string[], nonce: bigint) => {
+      if (!this.backend.findOuThreads) throw new Error('this backend has no OU threads');
+      return this.backend.findOuThreads(ou, creators, nonce);
+    },
     /** Checks IDs offered as OUs: the deployment's `ou::OU` exactly, its epoch, and whether `address` is on its board. */
     describeOus: (ous: string[], address?: string) => {
       if (!this.backend.describeOus) throw new Error('this backend has no OU members');
