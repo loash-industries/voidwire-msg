@@ -295,8 +295,9 @@ async fn get_chunk(
     Ok(([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response())
 }
 
-/// Checks a reader's access to a thread: membership, under the thread's
-/// scope. Reads are never refused for living on another gateway.
+/// Checks a reader's access to a thread for the live stream: membership,
+/// under the thread's scope. Reads are never refused for living on another
+/// gateway. History doesn't use it (`thread_messages`).
 pub async fn check_reader(app: &AppState, thread_id: &Address, who: &Address) -> ApiResult<()> {
     if app.cfg.unanchored() {
         return Ok(());
@@ -431,11 +432,15 @@ async fn thread_messages(
         .path_and_query()
         .map(|p| p.as_str())
         .unwrap_or(uri.path());
-    let who = app
-        .verifier
+    // A signed request, so reads can be attributed and limited, but no
+    // membership check (spec 7.2): records are encrypted and signed, and what
+    // they show in the clear (sender, reply_to, sizes, position) the public
+    // feed and sealed quilts already make public. Readers who aren't members
+    // get the thread's shape and nothing they can decrypt. The live stream
+    // stays members-only.
+    app.verifier
         .request(auth, &app.cfg.gateway_id, "GET", path, b"", now_ms())
         .await?;
-    check_reader(&app, &thread, &who).await?;
 
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let c = app.db.get().await?;

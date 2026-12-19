@@ -97,7 +97,7 @@ The [spec](../../spec/voidwire-msg-spec.md), section 7.2, defines every route an
 | `POST /v1/messages` | Submit a message bundle: the envelope and its attachment chunks |
 | `GET /v1/messages/{msg_id}` | One message's record and status |
 | `GET /v1/messages/{msg_id}/chunks/{index}` | One attachment chunk |
-| `GET /v1/threads/{thread_id}/messages` | Thread history, paged. Members only, with a `Quilt-Auth` header |
+| `GET /v1/threads/{thread_id}/messages` | Thread history, paged, with a `Quilt-Auth` header. Anyone signed in: records are encrypted, so a non-member sees the thread's shape (senders, replies, positions, sizes) and can't read a message |
 | `GET /v1/stream` | WebSocket: live messages for subscribed threads, with replay |
 | `GET /v1/feed` | WebSocket: the public feed, with gap-free item IDs |
 | `GET /v1/quilts` | Sealed quilts |
@@ -166,7 +166,7 @@ The gateway checks these settings at startup and refuses to start if one fails:
   6. quotas.
 
   Committing the message and appending it to the feed happen in one transaction.
-- **Reads.** Message and chunk downloads, member-only thread history, quilt listing, Bloom search, the live stream with replay, and the public feed.
+- **Reads.** Message and chunk downloads, thread history open to anyone signed in (encrypted records), quilt listing, Bloom search, the live stream with replay, and the public feed.
 - **Sealing (5.6, 7.3).** One sealer runs at a time, under a Postgres advisory lock.
   - Each quilt goes frozen → stored → announced → done, and every step resumes after a crash.
   - Messages are packed into `p<n>` patches in the order they were accepted. A quilt is full at 24 MiB or 50,000 filter tags.
