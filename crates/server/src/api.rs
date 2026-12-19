@@ -1,10 +1,9 @@
 //! Read endpoints, `/v1/info`, health, metrics, CORS, and the router with
-//! the template-rust-stack-api middleware: request IDs, tracing, timeouts,
-//! compression and HTTP RED metrics.
+//! the template-rust-stack-api middleware: request IDs, tracing, timeouts and
+//! compression.
 
 use crate::app::{now_ms, AppState};
 use crate::error::{ApiError, ApiResult};
-use crate::metrics::http_metrics_middleware;
 use crate::threads::Scope;
 use crate::{feed, ingest, observability, stream};
 use axum::body::Bytes;
@@ -54,12 +53,6 @@ pub fn router(app: AppState) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .route("/metrics", get(metrics))
-        // Matched routes only, so they're labelled by template: a 404 has no
-        // template, and labelling it by its path lets any client mint series.
-        .route_layer(middleware::from_fn_with_state(
-            app.prom.clone(),
-            http_metrics_middleware,
-        ))
         .fallback(|| async { ApiError::not_found("no such endpoint") })
         .layer(DefaultBodyLimit::max(body_limit))
         .layer(CompressionLayer::new().compress_when(compress))
@@ -157,11 +150,7 @@ async fn metrics(State(app): State<AppState>) -> ApiResult<Response> {
     let depth: i64 = r.get(0);
     let oldest: Option<i64> = r.get(1);
     let age = oldest.map(|o| now_ms() as i64 - o).unwrap_or(0);
-    let mut body = app
-        .prom
-        .serialize()
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    body.push_str(&app.metrics.render(depth, age, app.hub.last()));
+    let body = app.metrics.render(depth, age, app.hub.last());
     Ok((
         [(
             header::CONTENT_TYPE,

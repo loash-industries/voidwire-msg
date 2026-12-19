@@ -21,8 +21,6 @@ pub struct App {
     pub verifier: Verifier,
     pub limiter: RateLimiter,
     pub metrics: Metrics,
-    /// The org-standard metrics (rust-observability).
-    pub prom: Arc<crate::metrics::PrometheusService>,
     pub hub: Hub,
     /// Wakes the sealer when a message is accepted.
     pub sealer_wake: Notify,
@@ -58,7 +56,6 @@ impl App {
                 cfg.raw.limits.bytes_per_day_per_address,
             ),
             metrics: Metrics::default(),
-            prom: crate::metrics::prometheus_service(),
             hub: Hub::new(),
             sealer_wake: Notify::new(),
             gateway_hex: hex0x(&cfg.gateway_id),

@@ -36,10 +36,6 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
-      # rust-observability is a private git dependency (see the Dockerfile):
-      # GIT_AUTH_TOKEN=$(gh auth token) docker compose up --build
-      secrets:
-        - GIT_AUTH_TOKEN
     image: quilt-relay:dev
     environment:
       DATABASE_URL: postgres://quilt:quilt@relay-testnet-postgres:5432/quilt_relay
@@ -59,7 +55,3 @@ services:
 volumes:
   # package 0x31d94dea…7df91, cap 0x52e1…ff8c
   relay-testnet-31d94dea-pgdata:
-
-secrets:
-  GIT_AUTH_TOKEN:
-    environment: GIT_AUTH_TOKEN

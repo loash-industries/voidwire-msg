@@ -11,20 +11,19 @@ name = "quilt-relay"
 path = "src/main.rs"
 
 # The template-rust-stack-api stack (loash-industries): axum with tower-http
-# for tracing, timeouts and compression, JSON logs through tracing-subscriber,
-# Prometheus through rust-observability (a private git dependency: builds need
-# a token that can read it, see the Dockerfile). Postgres goes through
+# for tracing, timeouts and compression, JSON logs through tracing-subscriber.
+# Every dependency is public, from crates.io. Postgres goes through
 # tokio-postgres with a pool written here instead of sqlx, TOML through
-# basic-toml. Multipart, CORS (spec 7.7) and rate limits are written here too.
+# basic-toml. Prometheus text, multipart, CORS (spec 7.7) and rate limits are
+# written here too.
 [dependencies]
 quilt-protocol = { workspace = true }
 quilt-chain = { workspace = true }
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query", "ws", "original-uri", "matched-path"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query", "ws", "original-uri"] }
 basic-toml = "0.1"
 bytes = { workspace = true }
 dotenvy = "0.15"
 ring = { workspace = true, features = ["std"] }
-rust-observability = { git = "https://github.com/loash-industries/rust-observability.git", tag = "v0.4.0", features = ["axum"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }

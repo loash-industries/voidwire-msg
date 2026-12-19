@@ -1,38 +1,18 @@
-//! Prometheus metrics. `/metrics` serves two sets:
-//!
-//! - the org's standard metrics from rust-observability (HTTP RED metrics by
-//!   route template, in-flight requests, process), labelled with
-//!   `service_id` and `env`, as in template-rust-stack-api;
-//! - the gateway's own metrics (spec 7.8), from atomics. Gauges that live in
-//!   the database are read at scrape time.
-
-pub use rust_observability::axum_integration::http_metrics_middleware;
-pub use rust_observability::{BuildInfo, PrometheusService};
+//! Prometheus metrics (spec 7.8), as Prometheus text from atomics. Gauges
+//! that live in the database are read at scrape time.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
-/// The shared `PrometheusService`. `SERVICE_NAME` names the service
-/// (default `quilt-relay`) and `ENV` the environment (default `dev`).
-pub fn prometheus_service() -> Arc<PrometheusService> {
-    let name = std::env::var("SERVICE_NAME")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "quilt-relay".into());
-    let env = std::env::var("ENV")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "dev".into());
-    let prom = PrometheusService::new(name, env).expect("Prometheus registry");
-    prom.publish_build_info(BuildInfo {
-        version: env!("CARGO_PKG_VERSION"),
-        commit: option_env!("GIT_REVISION").unwrap_or("unknown"),
-        runtime_version: None,
-    });
-    Arc::new(prom)
-}
+/// The crate version, and the commit from `GIT_REVISION` at compile time
+/// (the Dockerfile's build argument).
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const COMMIT: &str = match option_env!("GIT_REVISION") {
+    Some(c) => c,
+    None => "unknown",
+};
 
 #[derive(Default)]
 pub struct Metrics {
@@ -56,6 +36,7 @@ impl Metrics {
 
     pub fn render(&self, queue_depth: i64, oldest_age_ms: i64, feed_last_id: u64) -> String {
         let mut s = String::new();
+        let _ = writeln!(s, "# HELP quilt_relay_build_info The running build.\n# TYPE quilt_relay_build_info gauge\nquilt_relay_build_info{{version=\"{VERSION}\",commit=\"{COMMIT}\"}} 1");
         let mut line = |name: &str, kind: &str, help: &str, v: String| {
             let _ = writeln!(s, "# HELP {name} {help}\n# TYPE {name} {kind}\n{name} {v}");
         };

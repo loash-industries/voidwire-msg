@@ -2,13 +2,7 @@
 
 A Quilt Relay gateway (spec section 7) in one binary. It accepts signed, encrypted messages, serves them live and from history, publishes the public feed, and seals them into Walrus quilts that it announces on Sui with its `GatewayCap`.
 
-It follows loash-industries' `template-rust-stack-api`: axum with the tower-http middleware stack (request IDs, tracing, timeouts, gzip), JSON logs, `/health` and `/readiness`, Prometheus metrics through `rust-observability`, a cargo-chef Dockerfile, and the template's `rustfmt.toml` and `clippy.toml`. Beyond that it keeps a short dependency tree, so builds stay fast: tokio-postgres with a small pool of its own, and ring for hashing and Ed25519. Sui is reached through GraphQL, Walrus through the publisher's HTTP API, and BCS, transactions and signatures are hand-written in `crates/protocol` and `crates/chain`.
-
-`rust-observability` is a private git dependency. Cargo fetches it with your git credentials (`gh auth setup-git` is enough); Docker builds take a token as a BuildKit secret:
-
-```sh
-GIT_AUTH_TOKEN=$(gh auth token) docker compose up -d --build
-```
+It follows loash-industries' `template-rust-stack-api`: axum with the tower-http middleware stack (request IDs, tracing, timeouts, gzip), JSON logs, `/health` and `/readiness`, a cargo-chef Dockerfile, and the template's `rustfmt.toml` and `clippy.toml`. Every dependency is public, from crates.io, so it builds without credentials. Beyond that it keeps a short dependency tree, so builds stay fast: tokio-postgres with a small pool of its own, and ring for hashing and Ed25519. Sui is reached through GraphQL, Walrus through the publisher's HTTP API, and BCS, transactions and signatures are hand-written in `crates/protocol` and `crates/chain`.
 
 ## Run modes
 
@@ -91,7 +85,6 @@ quilt-relay serve --config config/testnet.toml
 | `RUST_LOG` | Log filter, for example `info` or `info,quilt_relay=debug` |
 | `LOG_LEVEL` | Log level when `RUST_LOG` is unset: `error`, `warn`, `info`, `debug` or `trace` |
 | `LOG_PRETTY_PRINT` | `true` prints text logs instead of JSON lines |
-| `SERVICE_NAME`, `ENV` | The `service_id` and `env` labels on the standard metrics (default `quilt-relay`, `dev`) |
 
 A `.env` file in the working directory is read at startup; `.env.example` lists the variables.
 
@@ -102,7 +95,7 @@ A `.env` file in the working directory is read at startup; `.env.example` lists 
 | `/health` | `{"status":"OK"}` while the process runs (liveness) |
 | `/readiness` | `{"status":"ready"}` when Postgres answers, else 503 (readiness) |
 | `/healthz`, `/readyz` | The older names of the two above |
-| `/metrics` | Prometheus text: the standard `rust-observability` metrics (HTTP rate, errors and latency by route template, in-flight requests, `build_info`), then the gateway's own `quilt_relay_*` metrics (spec 7.8) |
+| `/metrics` | Prometheus text: the gateway's `quilt_relay_*` metrics (spec 7.8), with `quilt_relay_build_info` (crate version and `GIT_REVISION`) |
 
 Every response carries `x-request-id`: the caller's, or a new UUID. Request logs name the method, path and request ID, never headers or query strings, which can carry `Quilt-Auth`.
 
@@ -152,5 +145,5 @@ Not built yet: `/v1/sponsor`, renewal, the global `daily_budget` and API keys (7
 | `src/proof.rs` | The URL proof |
 | `src/db.rs` | Pool and migrations |
 | `src/observability.rs` | Logging and request IDs |
-| `src/metrics.rs` | `rust-observability` and the gateway's own metrics |
+| `src/metrics.rs` | The gateway's Prometheus metrics |
 | `src/config.rs` | Config file, environment and checks |
