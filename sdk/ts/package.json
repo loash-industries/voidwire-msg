@@ -17,7 +17,8 @@
     "walrus",
     "seal",
     "messaging",
-    "e2ee"
+    "e2ee",
+    "zklogin"
   ],
   "type": "module",
   "sideEffects": false,
