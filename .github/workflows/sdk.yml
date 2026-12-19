@@ -1,0 +1,57 @@
+name: SDK
+
+# Typecheck and test the TypeScript SDK (sdk/ts), and build the demo dapp
+# against it, through loash-industries/public-workflows (js-validate-code),
+# pinned by commit SHA.
+#
+# No secrets: pull-request runs get a read-only token and nothing else.
+# There is no release job yet: @quilt-relay/sdk is still "private" and has no
+# npm trusted publisher. When it does, add a `release` job calling
+# js-semantic-release.yml with npm_trusted_publishing and
+# npm_staged_publishing, as in loash-industries/keyspace's publish.yml.
+
+# The called workflow declares these at its top level; a caller that grants
+# less fails at startup.
+permissions:
+  id-token: write
+  contents: read
+  checks: write
+  actions: read
+
+on:
+  pull_request:
+    paths:
+      - "sdk/**"
+      - "examples/dapp/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".npmrc"
+      - ".github/workflows/sdk.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "sdk/**"
+      - "examples/dapp/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".npmrc"
+      - ".github/workflows/sdk.yml"
+
+concurrency:
+  group: sdk-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate-code:
+    uses: loash-industries/public-workflows/.github/workflows/js-validate-code.yml@07910f832a96bfc3557dba155356bd902eee47b6 # v0.3.1
+    with:
+      node_version: "22"
+      npm_client: npm
+      # The SDK has no ESLint or Prettier config yet.
+      eslint_enabled: false
+      prettier_enabled: false
+      typecheck_command: run sdk:typecheck
+      test_names: "['sdk:test:ci', 'dapp:build']"
+      tests_report_path: sdk/ts/junit.xml
+      tests_coverage_path: sdk/ts/coverage/

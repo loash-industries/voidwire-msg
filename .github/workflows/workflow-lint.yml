@@ -1,0 +1,37 @@
+name: Workflow lint
+
+# Every `uses:` in this repo's workflows is pinned to a full commit SHA
+# (DEVOPS-30), as public-workflows checks its own.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - ".github/**"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/**"
+
+jobs:
+  sha-pinning:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Fail on unpinned uses
+        run: |
+          set -euo pipefail
+          bad=$(grep -RnE '^\s*-?\s*uses:\s*' .github/workflows \
+            | grep -vE 'uses:\s*["'"'"']?\./' \
+            | grep -vE 'uses:\s*["'"'"']?docker://' \
+            | grep -vE '@[0-9a-f]{40}([^0-9a-f]|$)' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Pin these to a full commit SHA (add the version as a comment):"
+            echo "$bad"
+            exit 1
+          fi
