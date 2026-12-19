@@ -2,6 +2,14 @@
 
 This covers the read side. An indexer follows Sui and gateway feeds, reads quilt manifests from Walrus and keeps a database. It can follow every gateway or a chosen few, and anyone can run one, gateway or not. That database then answers two kinds of request: one thread's history, and everything a user is allowed to read. Section numbers point at [the spec](../spec/quilt-relay-spec.md), and [`examples/read-thread.ts`](../examples/read-thread.ts) runs the client half of it against the example quilt.
 
+> **What's built.** This page describes the design. This repository doesn't include an indexer yet (milestone M3), so today:
+>
+> - **History.** The reference gateway serves a thread's history from its own database through `GET /v1/threads/{id}/messages`, which is Request 1 below without a separate indexer.
+> - **Discovery.** It offers Bloom-filter search over its own quilts with `POST /v1/search`.
+> - **Walrus reads.** The SDK reads sealed messages straight from Walrus with `messages.fromWalrus`, given each message's QuiltPatchId and slot.
+>
+> Following other gateways' feeds, cross-gateway indexing, and rebuilding a thread from the chain alone are not built yet.
+
 In the spec a channel is a `Thread` object on Sui. Replies inside a channel are messages with `reply_to` set. `reply_to` is in the plaintext envelope, so an indexer can store reply structure without any key.
 
 Content is end-to-end encrypted. The indexer and API only ever handle ciphertext and plaintext metadata (thread, sender, gateway, position, time, sizes). Decryption and decompression always happen on the client, with keys it gets from Seal.
@@ -265,8 +273,8 @@ sequenceDiagram
 
 Seal approves a key only while the caller is a current member (6.1). A thread the user has left stays listed in the indexer, but Seal refuses its keys, so its messages stay unreadable.
 
-Downloading by pack costs one aggregator request per pack, and consecutive messages often share one. For a big sync it can be cheaper to fetch whole quilts, up to 24 MiB each, and keep just the messages for the user's threads. The SDK's `source: 'auto'` picks one or the other depending on how many of a quilt's messages it needs.
+Downloading by pack costs one aggregator request per pack, and consecutive messages often share one. For a big sync it can be cheaper to fetch whole quilts, up to 24 MiB each, and keep just the messages for the user's threads. The planned `source: 'auto'` history option (spec 8) will pick one or the other, depending on how many of a quilt's messages it needs.
 
 ## Without an indexer
 
-Every request above can also be served from chain state and Walrus alone, which is slower but needs no trust in anyone's database. The client reads `Thread.gateways`, and for each term reads that gateway's `GatewayCap`, walks the quilt chain back to the newest directory, looks the thread up in its bucket of the directory if it hasn't found it yet, and follows the thread's `prev_blob_id` pointers back (5.11). `threads.rebuild` in the SDK does this, and [`read-thread.ts`](../examples/read-thread.ts) shows the parsing and verification for a single quilt.
+Every request above can also be served from chain state and Walrus alone, which is slower but needs no trust in anyone's database. The client reads `Thread.gateways`, and for each term reads that gateway's `GatewayCap`, walks the quilt chain back to the newest directory, looks the thread up in its bucket of the directory if it hasn't found it yet, and follows the thread's `prev_blob_id` pointers back (5.11). The SDK's planned `threads.rebuild` (milestone M3) will do this. Today, [`read-thread.ts`](../examples/read-thread.ts) shows the parsing and verification for a single quilt.

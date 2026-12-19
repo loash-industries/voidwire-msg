@@ -1444,72 +1444,84 @@ Several ingest instances can run behind a load balancer. Only one sealer works a
 
 ### 7.9 Reference implementation
 
-The relay server is written in Rust with tokio and axum, and uses Postgres through sqlx. It's one binary with roles that can run together or on separate machines: `ingest`, `sealer`, `indexer` and `all`.
+The relay server is written in Rust with tokio and axum, and stores its state in Postgres through tokio-postgres. It's one binary. Its roles, `ingest`, `live`, `seal` and `index`, can run together or be split across machines that share one database. One sealer runs at a time, under a Postgres advisory lock. [crates/server/README.md](../crates/server/README.md) lists what it implements and what it doesn't yet.
 
 ```
 crates/
-  protocol/   BCS types, digests, tags, Bloom filter, quilt planner. No I/O. Generates test vectors.
-  chain/      Sui and Walrus adapters: gRPC client, transaction building, Walrus client.
+  protocol/   BCS types, records, digests, tags, Bloom filter, quilt planner. No I/O.
+  chain/      Sui and Walrus adapters: Sui GraphQL, transaction building and signing, the Walrus publisher.
   server/     The relay binary.
-  conformance/ Test suite any gateway can be run against (12).
 move/         The shared Move package.
-sdk/ts/       TypeScript SDK.
-spec/         This document, the registry and the test vectors.
+sdk/ts/       TypeScript SDK, with a mock gateway for development.
+spec/         This document and the registry.
+examples/     The example quilt, which serves as test vectors, and a demo app.
 ```
 
-The server builds on these upstream crates, with versions to pin in M0:
+The dependency tree is kept short, and every crate comes from crates.io:
 
-- `walrus-core` for encoding and QuiltV1
-- `walrus-sdk` for the storage node client
-- `walrus-sui` for contract bindings
-- `sui-rpc` for gRPC
-- `sui-sdk-types`, `sui-transaction-builder` and `sui-crypto`
+- **No Sui or Walrus SDK crates.** BCS, Sui transactions and signatures are written in `protocol/` and `chain/` and tested against vectors.
+- **Reaching Sui.** Sui is read and written through its GraphQL API.
+- **Storing quilts.** Quilts are stored through a Walrus publisher's HTTP API, and read through an aggregator.
 
-It uses gRPC rather than JSON-RPC, because public fullnodes have deprecated JSON-RPC.
+Moving to gRPC, or to direct uploads to storage nodes through the upstream crates (`walrus-core`, `walrus-sdk`, `sui-rpc`), is still possible later.
 
-Configuration is TOML:
+Configuration is TOML, with environment overrides. The files in `config/` cover each run mode:
 
 ```toml
 [gateway]
-network = "mainnet"
-package_id = "0x..."         # the shared package
-gateway_id = "0x..."         # this gateway's GatewayCap
+network = "testnet"
+package_id = "0x..."           # the shared package, or from a deployment.json
+gateway_id = "0x..."           # this gateway's GatewayCap
 max_wait = "12h"
 max_quilt_bytes = 25165824     # 24 MiB
 retention_epochs = 26
-renewal = "none"            # or "paid", or "until" with renewal_until = "2028-01-01"
+renewal = "none"               # renewal isn't built yet
 directory_interval = "24h"
 dir_buckets = 1
 feed_retention = "14h"
-roles = ["ingest", "live", "seal", "sponsor", "index"]
+message_retention = "7d"
+roles = ["ingest", "live", "seal", "index"]
 
 [limits]
 max_envelope_bytes = 16384
-max_bundle_bytes = 5000000           # envelope plus attachments
+max_bundle_bytes = 5000000     # envelope plus attachments
 chunk_bytes = 4194304
 clock_skew = "5m"
 messages_per_minute_per_address = 30
 messages_per_day_per_address = 500
-daily_budget = { sui = "25", wal = "2000" }   # free traffic and sponsorship stop when either is spent
 bytes_per_day_per_address = 5000000
 
-[pricing]
-model = "free"               # or "metered", with a [pricing.units] table
-
-[index]
-gateways = "all"             # or a list of gateway IDs
-follow_feeds = "all"         # feeds to relay, "all" or a list of gateway IDs and feed URLs
-
 [sui]
-grpc_url = "https://..."
+graphql_url = "https://graphql.testnet.sui.io/graphql"
+sealer_key_file = "sealer.key" # owns the cap, pays gas, signs the URL proof
+thread_cache = "10s"
+armature_package_id = "0x..."  # enables the ou and members-ou scopes
+ou_refresh = "10s"
 
 [walrus]
-mode = "direct"        # or "upload_relay"
+mode = "publisher"             # or "localnet", with mock Blobs
+publisher_url = "https://..."
+aggregator_url = "https://..."
+
+[http]
+listen = "0.0.0.0:8080"
+public_url = "https://gateway.example"
+cors_origins = ["https://app.example"]
+
+[database]
+url = "postgres://..."
 ```
+
+Still to come: the `sponsor` role (7.4), `daily_budget` and `[pricing]` (7.7), following other gateways' feeds (`[index]`), and the conformance suite (12).
 
 ## 8. Client SDK (TypeScript)
 
 The SDK runs in browsers and Node. It builds on @mysten/sui, @mysten/seal and @mysten/walrus, and implements the protocol natively, checked against the shared test vectors (14.2, question 2). Encryption doesn't need WASM: @mysten/seal is TypeScript, and AES-256-GCM is in WebCrypto. WASM comes in only through zstd, which browsers don't ship, and the Walrus SDK's erasure coding, which only direct reads from storage nodes need. It works with any conforming gateway.
+
+The example below is the target API. [sdk/ts/README.md](../sdk/ts/README.md) documents what's built today. Most of it is, with a few differences:
+
+- `subscribe` takes an object of handlers rather than a single callback.
+- These aren't built yet: `gatewayKeys`, `indexerUrl`, the `source` history option, creating `ou`-scoped threads, `moveGateway`, `threads.rebuild` and `discover`.
 
 ```ts
 const client = new QuiltRelayClient({

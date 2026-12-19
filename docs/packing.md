@@ -134,3 +134,17 @@ flowchart RL
 The solid arrows are the gateway's chain, which visits every quilt. The dotted arrows are the `ops` thread's own chain, which skips quilt 40. The `dm` thread's term 1 starts in quilt 42, so its entry has no previous quilt. Its term 0 lives in the other gateway's quilts, and a reader finds it through that gateway's `GatewayCap` (5.11).
 
 Every gateway has its own chain and `GatewayCap`. Nothing links one gateway's quilts to another's. `Thread.gateways` on Sui is what tells a reader which gateways to look in.
+
+## Where it is in the code
+
+| Step | TypeScript | Rust |
+|---|---|---|
+| Envelope, encryption, signing | `sdk/ts/src/envelope.ts`, `cipher.ts`, `auth.ts` | `crates/protocol/src/auth.rs`, `crates/server/src/auth.rs` (checks) |
+| Attachment chunks | `sdk/ts/src/attachments.ts` | `crates/server/src/ingest.rs` (checks) |
+| Records and packs | `sdk/ts/src/record.ts` | `crates/protocol/src/record.rs` |
+| Column plan and symbol size | `examples/protocol.ts` | `crates/protocol/src/planner.rs` |
+| Filter tags | `sdk/ts/src/filter.ts` | `crates/protocol/src/bloom.rs` |
+| Sealing, storing, announcing | | `crates/server/src/sealer.rs`, `crates/chain/src/walrus.rs`, `crates/chain/src/gateway.rs` |
+| Announce on Sui | | `move/sources/gateway.move` |
+
+The Rust planner and packer reproduce `examples/generate.ts` byte for byte. `crates/protocol/tests/example_quilt.rs` checks this.

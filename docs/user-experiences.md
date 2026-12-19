@@ -2,6 +2,14 @@
 
 This page lists the messaging experiences a user has in an app built on Quilt Relay, for conversations tied to their own address and to the Armature OUs they belong to. Each section says what the user does, what they see, and what happens underneath. Numbers in brackets point at sections of the [spec](../spec/quilt-relay-spec.md), Draft v0.5.
 
+> **Target experience, not current behavior.** This page describes the finished v1. Today, on testnet:
+>
+> - **Gas.** No gateway sponsors transactions yet (`/v1/sponsor` isn't built), so thread changes are paid in testnet SUI by the user's own wallet.
+> - **Conversation list.** There's no indexer, so an app keeps its own list of conversations.
+> - **Public gateway.** It runs in dev mode, without on-chain anchoring.
+>
+> The [demo dapp](../examples/dapp/README.md) shows sending, reading, attachments and membership as they work now.
+
 ## Three kinds of conversation
 
 | Kind | Who's in it | How access is decided |
@@ -80,7 +88,8 @@ A message passes through four states, and the app can show each one (4.1).
 | Action | Who can do it | What happens |
 |---|---|---|
 | Start a DM or group | Anyone | Creates a Thread with the chosen addresses, homed on the public gateway or one whose URL the creator enters. The creator is an admin, and in a DM both people are |
-| Start an OU channel | Anyone | Creates a Thread scoped to the OU. Its members are the OU's governance members |
+| Start an OU channel | A governance member of the OU | Creates a Thread scoped to the OU. Its members are the OU's governance members |
+| Start a community | Anyone | Creates a Thread with chosen addresses and up to 8 OUs, whose boards are members too. Admins can attach and detach OUs later; detaching rotates the key |
 | Add people to a DM or group | An admin | They can read the whole history straight away |
 | Remove people from a DM or group | An admin | The key rotates in the same transaction. They can no longer open the conversation, history included |
 | Leave a DM or group | Any member | They can no longer open the conversation, history included. The next person to send makes a new key first, which is one more sponsored transaction for them (5.4) |
@@ -163,8 +172,9 @@ A gateway is the service that accepts a conversation's messages, sends them live
 
 ## Gaps this list turns up
 
-1. **Conversation names.** v1 has nowhere to store a name. An OU can have several channels, so the list can't tell them apart. Moving `ThreadMeta` (kind 5) into v1 would fix that.
-2. **Who can create OU channels.** Anyone can create a channel scoped to any OU, and it would appear in every board member's list. `create` with OU scope should probably require the caller to be a governance member.
-3. **Notifications while the app is closed.** A gateway only pushes over a WebSocket while the app is open. There's no push notification path, and the gateway can't see mentions to trigger one.
-4. **Read position across devices.** Unread counts and the last-read point live on each device. Nothing syncs them.
-5. **OU channels only cover board-governed OUs** until a delegated-voting scope is added (6.1).
+1. **Conversation names.** v1 has nowhere to store a name. An OU can have several channels, so the list can't tell them apart. Moving `ThreadMeta` (kind 5) into v1 would fix that. Until then the SDK's `label` is an app-side name that never goes on chain, so other members' apps don't see it.
+2. **Notifications while the app is closed.** A gateway only pushes over a WebSocket while the app is open. There's no push notification path, and the gateway can't see mentions to trigger one.
+3. **Read position across devices.** Unread counts and the last-read point live on each device. Nothing syncs them.
+4. **OU channels only cover board-governed OUs** until a delegated-voting scope is added (6.1).
+
+An earlier gap, that anyone could create a channel scoped to any OU, is closed: `create_ou` requires the caller to be on the OU's board.

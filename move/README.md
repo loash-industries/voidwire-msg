@@ -6,10 +6,18 @@ The one Move package every gateway and client shares (spec section 6). It has th
 - `thread`: Thread objects, membership, keys, home gateways and the Seal policy.
 - `version`: the package version gate.
 
+Apps rarely call it directly: the [TypeScript SDK](../sdk/ts/README.md)'s Sui backend builds every thread transaction, and the [gateway](../crates/server/README.md) mints its cap and announces quilts. Read on if you're integrating at the Move level, indexing its events, or running the local stack.
+
+The current testnet deployment is in [`deploy/testnet/deployment.json`](../deploy/testnet/deployment.json), and its IDs are listed in [spec/registry.md](../spec/registry.md#deployments).
+
+| Network | Package (original ID) | `ThreadRegistry` |
+|---|---|---|
+| testnet | `0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91` | `0x648ef26309cd180fafcf239ca1aa32689bb86f382f39d15c9f702af0e690abb3` |
+
 ```
 move/
   sources/        gateway.move, thread.move, version.move
-  tests/          unit tests (130)
+  tests/          unit tests (132)
   mocks/walrus/   localnet stand-in for walrus::blob, same Blob layout
   mocks/armature/ Armature's ou interface: a mock on localnet, the real package on testnet
   mocks/armature_staking/ empty stand-in for armature_staking, which real Armature links
