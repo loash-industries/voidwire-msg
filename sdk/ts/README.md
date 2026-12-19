@@ -17,6 +17,8 @@ npm install @voidwirexyz/msg-sdk @mysten/sui
 
 It ships ES modules and type declarations, so it works with any bundler and in plain Node.
 
+`@mysten/sui` is a peer dependency, as it is for `@mysten/seal`: the SDK uses your app's copy, so its `Transaction`, keypair and client types are the same ones your app passes in.
+
 Every version is built and published from this repo's CI with npm provenance: the package page on npmjs.com links each version to the commit and workflow run that built it, and `npm audit signatures` checks it.
 
 Inside this repo, the dapp uses it as an npm workspace and resolves it to `src/` through the `source` export condition.
