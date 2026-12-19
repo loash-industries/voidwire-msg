@@ -101,6 +101,24 @@ Things to know:
 - **One signature covers both.** With `seal-session` (the default on Sui), the wallet signs once, and that signature works for Seal and every gateway. Seal caps a session at 30 minutes, after which `connect()` asks again.
 - **Browser wallets work the same way.** For a browser wallet instead of a keypair, pass any object with `address` and `signPersonalMessage(bytes)` as `wallet`, and any `{ address, execute(tx) }` as `executor`.
 
+### One thread per OU
+
+An `ou` thread belongs to one Armature OU: its board are the members, checked live by Seal and the gateway, and there are no admins or listed members. Only a board member can create one. When the OU removes a board member, the next sender rotates the key, and the removed member loses every key version.
+
+To give each OU a thread that anyone can find without an indexer, create it with a fixed nonce, and look it up from the board:
+
+```ts
+import { ouThreadNonce } from '@voidwirexyz/msg-sdk';
+
+const nonce = ouThreadNonce(ouId, 'social');
+// Once, by a board member:
+await client.threads.create({ members: [], ou: ouId, nonce });
+// Anyone: pass every address that has been on the board, since a former member may have made it.
+const [thread] = await client.threads.findOu(ouId, boardAddresses, nonce);
+```
+
+`findOu` keeps only `ou` threads of exactly that OU, so nobody outside its board can plant one. If two board members both created one, it returns both, oldest first.
+
 ## API overview
 
 `VoidwireMsgClient` groups its methods by area. Every message you receive is a `QuiltMessage`, already verified and decrypted. Its `body` is one of:
@@ -116,6 +134,8 @@ Its `checks` say whether the signature, membership and position held up.
 | `connect()` | Signs in: one wallet prompt makes a session key |
 | `useSession(s)`, `sessionValid` | Reuse a saved session, or check whether it has expired |
 | `threads.create({ members, admins?, label? })` | Creates a thread homed on `gatewayUrl` |
+| `threads.create({ members: [], ou, nonce? })` | Creates an `ou` thread: the OU's board are the members, and nobody else. Only a board member can |
+| `threads.findOu(ou, creators, nonce)` | Finds an OU's threads made with `nonce` by any of `creators`, oldest first |
 | `threads.get(id)`, `threads.list()` | Read a thread. `list()` works only with the dev backend; on Sui your app tracks its threads |
 | `threads.addMembers`, `threads.removeMembers`, `threads.listMembers` | Manage members. Removing someone rotates the key in the same transaction |
 | `threads.canRead(id)` | Says whether this user can get the latest key, and why not |

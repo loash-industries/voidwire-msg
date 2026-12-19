@@ -244,7 +244,7 @@ Fixed when M0 ends, never changed afterwards (spec Appendix B).
 | Record magic | `0x534d` ("SM") |
 | Record framing format | `1` |
 | Domain separator prefix | `voidwire-msg/v1/` |
-| Domain separators | `envelope`, `request`, `chunk`, `gateway-url`, `tag/thread`, `tag/address`, `tag/ou` |
+| Domain separators | `envelope`, `request`, `chunk`, `gateway-url`, `tag/thread`, `tag/address`, `tag/ou`, `ou-thread` |
 | Delegation text first line | `Voidwire Msg session` |
 | Pack patch names | `p` followed by a decimal pack index |
 | Chunk patch names | `m` followed by base64url(`msg_id`), `.` and a decimal index |
