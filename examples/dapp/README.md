@@ -33,6 +33,10 @@ Then:
 
 Each mode remembers its own gateway, and switching modes switches to it. The defaults are `http://localhost:8080` for dev (`VITE_GATEWAY_URL`) and `http://localhost:8082` for testnet (`VITE_TESTNET_GATEWAY_URL`). Type another into the header field. The gateway badge turns amber when the gateway doesn't fit the mode, for example a dev gateway in testnet mode.
 
+### Test build
+
+`npm run dapp:build:test` builds `examples/dapp/dist` against the hosted dev gateway, `https://msg.voidwire.xyz`. That gateway is unanchored, so it is dev mode's default; testnet mode keeps `http://localhost:8082`. The URL is in `examples/dapp/.env.test`. Serve the build with `npm run preview -w @quilt-relay/dapp` (http://localhost:4173) or any static host. Search through voidwire.xyz needs the Vite dev server, so it doesn't work in a build. A browser that already saved a gateway for this origin keeps using it; type the new one into the header field.
+
 ## Access: people and orgs
 
 A community can be open to listed addresses and to the boards of up to 8 Armature orgs at once (a `members-ou` thread, spec 6.1). Org boards are checked live: someone who joins an attached org's board can read straight away, and someone who leaves it loses access, after which the next sender changes the key.

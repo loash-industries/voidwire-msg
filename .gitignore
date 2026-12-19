@@ -10,6 +10,8 @@ target/
 .env
 .env.*
 !.env.example
+# The dapp test build's public gateway URL (no secrets)
+!examples/dapp/.env.test
 *.key
 
 # macOS

@@ -12,6 +12,7 @@
     "dapp": "npm run dev -w @quilt-relay/dapp",
     "mock-gateway": "npm run mock-gateway -w @quilt-relay/sdk --",
     "dapp:build": "npm run build -w @quilt-relay/dapp",
+    "dapp:build:test": "npm run build:test -w @quilt-relay/dapp",
     "sdk:test:ci": "npm run test:ci -w @quilt-relay/sdk"
   }
 }
