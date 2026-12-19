@@ -342,16 +342,24 @@ A delegation isn't tied to one gateway. It authorizes a key, and anything that k
 
 A zkLogin signature holds a short-lived ephemeral key's signature, a zero-knowledge proof that an OAuth provider's token binds that key to the address, and `max_epoch`, the last Sui epoch the ephemeral key may sign in. Checking it needs the provider key it names, which Sui holds in `AuthenticatorState` (`0x7`), and the epoch. Sui adds provider keys during an epoch, and drops stale ones only in the epoch's last transaction. So the rule names an epoch (ADR 0002):
 
-- A zkLogin signature counts at time `t` if Sui would have accepted it in the epoch `E` that holds `t`. `E` is at most `max_epoch`, `max_epoch` is at most `E + 30`, the provider key was in Sui's key set during `E` before its last transaction, and the ephemeral signature, the proof and the address check as Sui checks them.
+- A zkLogin signature counts at time `t` if Sui would have accepted it in the epoch `E` that contains `t`: `E` is at most `max_epoch`, `max_epoch` is at most `E + 30`, the provider key it names was in Sui's key set at `E`'s reference checkpoint, and the ephemeral signature, the proof and the address check as Sui checks them.
+- `E` contains `t` when `t` is at or after `E`'s start and before the next epoch's start, by Sui's own epoch timestamps. `E`'s reference checkpoint is its second-to-last checkpoint, or the latest checkpoint while `E` is the current epoch. A past epoch's last checkpoint ends with the end-of-epoch transaction, which has already dropped the keys Sui drops for `E + 1`.
 - For a delegation or `wallet` auth on an envelope, a reader takes `t` to be the message's effective time (5.5). A gateway takes `t` to be now.
-- A reader checks it with Sui GraphQL `verifySignature` over the signed text as a personal message, scoped to `E`'s reference checkpoint: the latest checkpoint if `E` is the current epoch, and otherwise `E`'s second-to-last checkpoint. The last one holds the end-of-epoch transaction, which has already dropped keys. Any source that gives the same answer will do.
-- One answer serves every message a delegation signs in `E`, so readers cache it per delegation and epoch. A refusal in the current epoch isn't final, since Sui may still add the provider's key.
-- If `E` is past `max_epoch`, the session had ended by `t`. A reader treats it as an expired delegation: unverified, not invalid.
-- A reader with no source for `E`'s history shows the message as unverified.
+- A multisig that holds a zkLogin signature or key is checked the same way, even when the zkLogin key didn't sign, and the limits on `max_epoch` apply to each zkLogin member that signed.
 
-A zkLogin delegation is good until its own expiry or the end of its `max_epoch`, whichever comes first. Neither delegation format changes, since `max_epoch` is inside the wallet signature. A gateway checks a zkLogin delegation when it first sees it in an epoch, and caches the answer until the epoch ends.
+A wallet login is a zkLogin signature without its ephemeral signature: the proof and its inputs, `max_epoch` and the ephemeral public key. Every signature a wallet makes until its user logs in again shares it, so readers check one per login and epoch (8.2).
 
-A gateway that takes zkLogin lists `zklogin` in `accepts.wallet_schemes` (7.2). One that doesn't refuses a `zklogin` signature, or a multisig holding one, with `unsupported`. The SDK sends a zkLogin session only to gateways that list it.
+A zkLogin delegation is good until the first of:
+
+- its own expiry
+- the end of its `max_epoch`
+- the end of the epoch in which Sui drops the provider key it names, which nobody can predict
+
+Neither delegation format changes, since `max_epoch` is inside the wallet signature.
+
+A gateway checks a zkLogin delegation live, and keeps the answer until the estimated end of the epoch it was checked in: that epoch's start plus the epoch length, which is never later than Sui ends it. From then on it checks again on every use, reading the epoch in the same query, until the node reports the next epoch. An answer for the old epoch covers that one request only. It answers `expired` when a zkLogin delegation it accepted in an earlier epoch no longer checks, and `bad_signature` when it has no record of accepting it. It checks each `wallet`-auth message live.
+
+A gateway that takes zkLogin lists `zklogin` in `accepts.wallet_schemes` (7.2). One that doesn't refuses a `zklogin` signature, or a multisig holding one, with `unsupported`, in envelopes and in requests. The SDK sends a zkLogin session only to gateways that list it.
 
 Rules:
 
@@ -482,7 +490,7 @@ A thread can hold the same `(sender, msg_id)` at two positions in different term
 
 A gateway can accept a message and never seal it, and the sender holds no signed proof of acceptance. The SDK notices when a message isn't sealed within the gateway's `max_wait_ms` plus a grace period, resubmits it and reports the gateway (8.1). With no bonds (14.2), the remedy is reputation and moving the thread.
 
-A typical stored message is about 1.4 KB with compression and about 2.4 KB without. That's about 160 bytes of header, 290 bytes of session auth, 55 bytes of position and 20 bytes of record framing, plus the ciphertext. Messages are packed, so what a message costs is its bytes (5.6, 11). Each attachment adds about 36 bytes per chunk to the envelope and about 190 bytes to the content, plus the chunks themselves.
+A typical stored message is about 1.4 KB with compression and about 2.4 KB without. That's about 160 bytes of header, 290 bytes of session auth, 55 bytes of position and 20 bytes of record framing, plus the ciphertext. A zkLogin sender's session auth is about 1.2 KB, since the delegation carries a zkLogin signature of about 970 bytes, so their typical stored message is about 2.3 KB (5.2). Messages are packed, so what a message costs is its bytes (5.6, 11). Each attachment adds about 36 bytes per chunk to the envelope and about 190 bytes to the content, plus the chunks themselves.
 
 A thread is ordered by `(term, seq)`. `seq` is contiguous within a term, so a reader who sees 0.41 and 0.43 knows 0.42 exists and is missing.
 
@@ -1251,7 +1259,7 @@ A quilt has a summary only once its `QuiltSealed` event exists, so every field a
 }
 ```
 
-A client reads `accepts` before it sends and `writes` to know what it may meet when reading. `feed.relays` lists the other gateways whose feeds this one follows. When `sealing.renewal` is `until`, `sealing.renewal_until` holds the date (7.6). Fields not listed here may be added, and clients ignore ones they don't know.
+A client reads `accepts` before it sends and `writes` to know what it may meet when reading. `accepts.wallet_schemes` covers request auth as well as envelopes, since both carry the delegation: a gateway that doesn't list `zklogin` refuses a zkLogin user's live stream and history as well as their messages (5.2). `feed.relays` lists the other gateways whose feeds this one follows. When `sealing.renewal` is `until`, `sealing.renewal_until` holds the date (7.6). Fields not listed here may be added, and clients ignore ones they don't know.
 
 `/v1/info` is how a client learns which gateway a URL belongs to. Nothing on chain links IDs to URLs, so the gateway proves the link itself. `proof` is a statement signed by the address that owns the `GatewayCap`:
 
@@ -1264,7 +1272,7 @@ struct UrlProof {
 }
 ```
 
-The owner signs `blake2b("voidwire-msg/v1/gateway-url" ‖ BCS(UrlProof))` as a Sui personal message. Before the SDK publishes to a URL, it reads the cap's owner from Sui and checks four things: the signature is that address's, `gateway` is the thread's home gateway, `url` is the URL it called, and `issued_at_ms` is at most 7 days old. A gateway signs a new proof at least that often, and again when its cap moves to another address.
+The owner signs `blake2b("voidwire-msg/v1/gateway-url" ‖ BCS(UrlProof))` as a Sui personal message. Before the SDK publishes to a URL, it reads the cap's owner from Sui and checks four things: the signature is that address's, `gateway` is the thread's home gateway, `url` is the URL it called, and `issued_at_ms` is at most 7 days old. A gateway signs a new proof at least that often, and again when its cap moves to another address. The proof is signed with a keypair scheme, or a multisig of them, and the SDK refuses one that holds zkLogin: a zkLogin signature lapses at its `max_epoch`, and a gateway signs new proofs unattended (5.2).
 
 Without the proof, a URL could claim another gateway's ID. It couldn't announce quilts with that gateway's cap, but it could take messages and sit on them, and the sender's SDK would only notice when they failed to seal, up to a day later.
 
@@ -1279,7 +1287,7 @@ Errors use the HTTP status below and a body like `{ "error": { "code": "wrong_ga
 | 400 | `bad_chunk` | A chunk is missing or doesn't match its digest |
 | 400 | `unsupported` | Unknown version, cipher, compression, auth type, wallet signature scheme, thread scope or critical extension |
 | 401 | `bad_signature` | Bad envelope or request signature |
-| 401 | `expired` | Expired delegation, or a timestamp outside the allowed window |
+| 401 | `expired` | Expired delegation, a zkLogin delegation that has lapsed since the gateway accepted it (5.2), or a timestamp outside the allowed window |
 | 402 | `payment_required` | The gateway needs a key or credit for this request (7.7) |
 | 403 | `not_member` | The sender isn't a member of the thread |
 | 403 | `not_allowed` | The gateway's own allowlist or policy refused the sender |
@@ -1587,7 +1595,7 @@ It writes the envelope and any chunks to the outbox before posting. Until the ga
 
 It keeps the message in the outbox until it's sealed. If it isn't sealed within the gateway's `max_wait_ms` plus a grace period, the SDK flags the gateway and resubmits it with the same `msg_id`. A gateway that dedupes the resend but still doesn't seal it is reported to the user, whose admins can move the thread (5.12).
 
-A zkLogin session goes only to gateways that list `zklogin` in `accepts.wallet_schemes`. For any other, the SDK reports which gateway doesn't take it, so the app can say so and its admins can move the thread (5.2).
+A zkLogin session goes only to gateways that list `zklogin` in `accepts.wallet_schemes`. For any other, the SDK reports which gateway doesn't take it, so the app can say so and its admins can move the thread (5.2). Under a zkLogin session, a gateway's `expired` or `bad_signature` on the delegation means the login has lapsed. The SDK drops the session, keeps the message in the outbox, and asks the user to sign in again.
 
 ### 8.2 Reading
 
@@ -1602,13 +1610,23 @@ Attachments download lazily. The SDK fetches a chunk by its QuiltPatchId, checks
 For every message the SDK checks:
 
 - the position, as in 5.5: the stored `gateway` is the Thread object's gateway for that term and matches `envelope.gateway`, the term was still open, and once sealed, that gateway announced the quilt holding it. Until then the position is shown as provisional
-- the envelope signature and the delegation, with the wallet signature checked by its scheme and the delegation still valid at the effective time (5.2, 5.5). A zkLogin wallet signature is checked as Sui saw it in the effective time's epoch: the SDK maps that time to its epoch, takes the epoch's reference checkpoint, runs `verifySignature` scoped to it, and caches the answer per delegation and epoch (5.2)
+- the envelope signature and the delegation, with the wallet signature checked by its scheme and the delegation still valid at the effective time (5.2, 5.5). A zkLogin wallet signature is checked as Sui saw it in the effective time's epoch (below)
 - that the sender was a member of the thread at the message's effective time (below)
 - the cipher's AAD, which binds the header to the ciphertext
 - that the content is within 64 KiB once decompressed (5.3)
 - that it hasn't already shown the same `(sender, msg_id)` at an earlier position (5.5)
 
 Readers don't take the gateway's word for membership, or for when a message arrived. They check the sender at the message's effective time (5.5). The SDK takes `announced_at_ms` from the `QuiltSealed` event itself: every sealed message comes with the `tx_digest` of its announcement, from a gateway, the feed or an indexer, and the SDK reads that transaction's event from Sui. It never takes the value from whoever served the message. For a `members` thread, the sender passes if one of their periods on the Thread object covers that time. That's one object read and needs no events. For an `ou` thread the SDK checks `is_governance_member` now, and uses the OU's events when that's false. For a `members-ou` thread the sender passes if one of their periods covers that time, or if they were on the board of an OU whose attachment period covers it, checked as on an `ou` thread. A message that fails is shown as from a non-member. One the SDK can't check is shown as unverified, not hidden. That happens when an `ou` thread needs events and no source is available, when the scope is unknown, when the wallet signed with a scheme v1 doesn't know, and when a zkLogin sender's epoch has no history source (5.2).
+
+A zkLogin wallet signature is checked in five steps (5.2):
+
+1. Map the message's effective time to its Sui epoch `E`.
+2. Take `E`'s reference checkpoint. `epoch(epochId: E) { checkpoints(last: 2) }` returns a past epoch's last two. For the current epoch, ask for the epoch in the same query as the check, and use the answer only if it's still `E`.
+3. Run Sui GraphQL `verifySignature` over the signed text as a personal message, scoped to that checkpoint.
+4. Cache the answer per wallet login and epoch. Once one signature of a login has passed for `E`, another from the same login and address passes for `E` if its ephemeral signature checks, which the SDK checks locally. A multisig holding zkLogin has no such shortcut, and is cached per signature and epoch.
+5. Don't cache a refusal for the current epoch, since Sui may still add the provider's key.
+
+A signature that passes shows as verified. If `E` is past `max_epoch`, the login had ended by then: the message shows as unverified, as with an expired delegation, and the SDK asks no source. A signature the source refuses for any other reason fails. With no source for `E`'s history, the message shows as unverified. The SDK takes a Sui GraphQL endpoint as a setting, with Mysten's public service as the default. Any source that gives the same answer will do.
 
 Reading by patch ID through an aggregator trusts the aggregator to return every patch, but not to get the content right, since every message is signed. Reading the whole quilt and checking it against its blob ID removes that trust too.
 
@@ -1618,7 +1636,7 @@ DEKs are cached in memory, with optional encrypted persistence.
 
 Login takes one wallet prompt. The SDK creates a Seal session key, the wallet signs Seal's message, and the SDK uses that key both to fetch thread keys from Seal and as its `seal-session` delegation to gateways (5.2). When Seal's TTL runs out, one more prompt renews both. Apps that would rather prompt less often can use a `session` delegation for gateways, which lasts up to 7 days, and prompt for Seal only when a thread key isn't cached. One delegation works with every gateway.
 
-A zkLogin wallet's session ends at the end of its signature's `max_epoch`, if that comes before the delegation's expiry. The SDK reads `max_epoch` from the signature, estimates when that epoch ends from Sui's current epoch start and length, and caps the session there (5.2).
+A zkLogin wallet's session ends at the end of its signature's `max_epoch`, if that comes before the delegation's expiry. For a multisig it's the lowest `max_epoch` among the zkLogin members that signed. The SDK reads `max_epoch` from the signature, estimates when that epoch ends as the current epoch's start plus the epoch length once for each epoch left, caps the session there, and renews before the cap. A user who signs in late in the login's last epoch gets a short session. The session can also end early, when Sui drops the provider key, and the SDK learns that from the gateway (8.1).
 
 On OU-scoped threads the SDK checks `ou::encrypt_epoch` before sending, and rotates first if it has moved. On any thread it rotates first when `rotation_due` is set. It encrypts each new DEK to the Seal key servers the registry lists (5.4).
 
@@ -1635,7 +1653,7 @@ On OU-scoped threads the SDK checks `ou::encrypt_epoch` before sending, and rota
 | Seal key servers | Release keys to anyone the policy approves | Decrypt alone, when the threshold is above one |
 | Walrus | Fail to serve data before its end epoch, if enough storage nodes fail | Change data without detection, because blob IDs commit to content |
 | Package publisher (our upgrade multisig) | Change the rules for every gateway in a future package version, after the notice period | Change existing messages or quilts |
-| Sui history source, for zkLogin senders | Misreport whether a zkLogin delegation was valid in an epoch, so a reader that trusts it shows a forged zkLogin message as verified, or a real one as unverified. It's trusted as the full node that serves `QuiltSealed` events is | Affect keypair senders |
+| Sui history source, for zkLogin senders | Misreport whether a zkLogin login was valid in an epoch, so a reader that trusts it shows a forged zkLogin message as verified, or a real one as failed. It's trusted as the full node that serves `QuiltSealed` events is | Affect keypair senders. The reader's local check of an ephemeral signature (8.2) takes nothing on trust |
 
 Threats and mitigations:
 
@@ -1696,7 +1714,7 @@ A message stays readable as long as its quilt hasn't expired, the Seal key serve
 
 The model is for one gateway and assumes:
 
-- 1,800-character messages, about 1.4 KB each once compressed and signed (5.5), packed into patches (5.6)
+- 1,800-character messages, about 1.4 KB each once compressed and signed (5.5), packed into patches (5.6). A zkLogin sender's are about 2.3 KB, so storing them costs about 60% more
 - quilts sealed at 24 MiB, about 17,900 messages, or when the oldest message has waited 12 hours
 - one year of retention (26 two-week epochs)
 - prices on 2026-12-18 of $0.54 for SUI and $0.022 for WAL (sources disagree on WAL)
@@ -1751,6 +1769,8 @@ v0.4 stored one message per patch. A quilt then held about 650 messages and bill
 ## 12. Testing
 
 The Rust protocol crate generates test vectors for records, envelopes, content kinds, chunks, digests, AAD, stored messages, packs and slots, request auth, `quilt.meta`, directories, tags, filter bits and quilt plans, and the TS SDK checks them in CI. That's what keeps the two implementations in step, and it's what other implementations test against. Vectors live in `spec/vectors/`, one folder per name and version.
+
+zkLogin vectors are taken from testnet with the epoch and reference checkpoint each one is checked at (5.2): a signature valid in its epoch, one past `max_epoch`, one beyond the 30-epoch limit, one whose provider key Sui dropped, a multisig holding zkLogin, and two signatures of one wallet login.
 
 The conformance suite in `crates/conformance` takes a gateway's URL and a funded test wallet. It runs on testnet and checks the API, error codes, WebSocket and feed frames, `seq` rules, sealing within `max_wait_ms`, quilt layout and announcements. Anyone can run it against any gateway.
 
@@ -1853,6 +1873,7 @@ Questions keep their numbers from v0.3 when they move from 14.1 to 14.2, so refe
 | Content limit | 64 KiB once decompressed | This spec (5.3) |
 | Dictionary limit | 1 MiB | This spec (5.3) |
 | URL proof lifetime | 7 days | This spec (7.2) |
+| Furthest `max_epoch` of a zkLogin signature | 30 epochs after the epoch it's checked in | Sui protocol config, `zklogin_max_epoch_upper_bound_delta` (5.2) |
 | Dedupe memory | 7 days after sealing | This spec (7.2) |
 | Upgrade notice period | 14 days | This spec |
 | Fixed metadata per blob | 64,032,000 B (about 61 MiB) | Encoding formula, matched against 25 mainnet blobs |
