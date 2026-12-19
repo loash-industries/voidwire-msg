@@ -5,10 +5,12 @@ name: SDK
 # pinned by commit SHA.
 #
 # No secrets: pull-request runs get a read-only token and nothing else.
-# There is no release job yet: @voidwire/msg-sdk is still "private" and has no
-# npm trusted publisher. When it does, add a `release` job calling
-# js-semantic-release.yml with npm_trusted_publishing and
-# npm_staged_publishing, as in loash-industries/keyspace's publish.yml.
+#
+# On pushes to main, `release` runs semantic-release in sdk/ts and stages the
+# new version of @voidwire/msg-sdk on npm for a maintainer to approve with 2FA
+# (`npm stage approve <id>`). Only commits scoped `sdk` release: feat(sdk),
+# fix(sdk), perf(sdk), or a breaking change in one (sdk/ts/.releaserc.json).
+# Setup and recovery: cortex-config skills/platform/publish-npm-package.md.
 
 # The called workflow declares these at its top level; a caller that grants
 # less fails at startup.
@@ -44,7 +46,7 @@ concurrency:
 
 jobs:
   validate-code:
-    uses: loash-industries/public-workflows/.github/workflows/js-validate-code.yml@07910f832a96bfc3557dba155356bd902eee47b6 # v0.3.1
+    uses: loash-industries/public-workflows/.github/workflows/js-validate-code.yml@2df8ef484a3e0d55b8ad8f59b35d0c35e5e0f099 # v0.3.2
     with:
       node_version: "22"
       npm_client: npm
@@ -55,3 +57,31 @@ jobs:
       test_names: "['sdk:test:ci', 'dapp:build']"
       tests_report_path: sdk/ts/junit.xml
       tests_coverage_path: sdk/ts/coverage/
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [validate-code]
+    uses: loash-industries/public-workflows/.github/workflows/js-semantic-release.yml@2df8ef484a3e0d55b8ad8f59b35d0c35e5e0f099 # v0.3.2
+    permissions: # tag + GitHub Release + npm OIDC, with the job's own token (DEVOPS-22)
+      contents: write
+      issues: write
+      pull-requests: write
+      id-token: write
+    with:
+      node_version: "22"
+      # The npm trusted publisher names this file (sdk.yml) and this
+      # environment, which only main can deploy to. That, not the workflow
+      # file, is what keeps pull requests from staging a release.
+      environment: prd
+      npm_client: npm
+      # The lockfile is the workspace's, at the root. The package, its build
+      # and semantic-release are in sdk/ts.
+      install_directory: "."
+      working_directory: sdk/ts
+      build_output_path: dist
+      # No NPM_TOKEN: npm publishes via trusted publishing (OIDC).
+      npm_trusted_publishing: true
+      # Each release is staged on npm and goes live only once a maintainer
+      # approves it with 2FA. The trusted publisher grants "npm stage publish"
+      # only, and .releaserc.json sets npmPublish: false.
+      npm_staged_publishing: true
