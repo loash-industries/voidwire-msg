@@ -1,0 +1,23 @@
+{
+  "branches": ["main"],
+  "tagFormat": "msg-sdk-v${version}",
+  "plugins": [
+    [
+      "@semantic-release/commit-analyzer",
+      {
+        "preset": "conventionalcommits",
+        "releaseRules": [
+          { "release": false },
+          { "scope": "sdk", "breaking": true, "release": "major" },
+          { "scope": "sdk", "revert": true, "release": "patch" },
+          { "scope": "sdk", "type": "feat", "release": "minor" },
+          { "scope": "sdk", "type": "fix", "release": "patch" },
+          { "scope": "sdk", "type": "perf", "release": "patch" }
+        ]
+      }
+    ],
+    ["@semantic-release/release-notes-generator", { "preset": "conventionalcommits" }],
+    ["@semantic-release/npm", { "npmPublish": false }],
+    "@semantic-release/github"
+  ]
+}

@@ -2,14 +2,42 @@
   "name": "@voidwire/msg-sdk",
   "version": "0.1.0",
   "description": "TypeScript client SDK for Voidwire Msg: batched, end-to-end encrypted messaging on Walrus and Sui",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/loash-industries/voidwire-msg.git",
+    "directory": "sdk/ts"
+  },
+  "homepage": "https://github.com/loash-industries/voidwire-msg/tree/main/sdk/ts#readme",
+  "bugs": {
+    "url": "https://github.com/loash-industries/voidwire-msg/issues"
+  },
+  "keywords": [
+    "sui",
+    "walrus",
+    "seal",
+    "messaging",
+    "e2ee"
+  ],
   "type": "module",
-  "private": true,
   "sideEffects": false,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "exports": {
     ".": {
-      "types": "./src/index.ts",
-      "import": "./src/index.ts"
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
     }
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -28,6 +56,8 @@
   "devDependencies": {
     "@types/node": "^22.10.0",
     "@types/ws": "^8.18.2",
+    "conventional-changelog-conventionalcommits": "^10.4.1",
+    "semantic-release": "^25.0.9",
     "typescript": "^5.9.3",
     "vitest": "^4.0.0",
     "ws": "^8.23.4"
