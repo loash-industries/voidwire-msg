@@ -6,10 +6,23 @@
 /// Seal-encrypts key version 0 to `thread_id ‖ u32_le(0)`, and `create` or
 /// `create_ou` stores it, all in one transaction (spec 5.4).
 ///
-/// Scopes: "members" (listed addresses), "ou" (one OU's board) and
+/// Scopes: "members" (listed addresses), "ou" (one OU's board),
 /// "members-ou" (listed addresses and the boards of up to 8 attached OUs,
 /// added in a package upgrade, so its state lives in dynamic fields named
-/// "thread.ous" and "thread.key-ou-epochs").
+/// "thread.ous" and "thread.key-ou-epochs") and "ou-stake" (ADR 0001: the
+/// delegates of a stake-voting OU at a weight threshold, and the boards of
+/// OUs that vote with an OU delegate there; its rotation counts live in a
+/// dynamic field named "thread.rotations").
+///
+/// An "ou-stake" thread, and an "ou" thread made with `create_ou_named`, is
+/// found by name: its ID is derived from a `ScopedThreadKey` instead of
+/// `(creator, nonce)`, so anyone can compute it.
+///
+/// Membership of an "ou-stake" thread is proved once per transaction. A PTB
+/// calls `stake_member` or `stake_member_via`, which check the sender against
+/// the OU and a delegate and return a `StakeMember`, and passes it to the
+/// function that acts. The Seal approve functions run the same checks
+/// themselves, since Seal accepts only transaction inputs as their arguments.
 ///
 /// Every call that stores a key reads the header of the Seal ciphertext and
 /// aborts unless it names this package's original ID and the identity
@@ -19,9 +32,11 @@
 module voidwire_msg::thread;
 
 use armature::ou::OU;
+use armature_proposals::delegation_ops;
+use armature_staking::staking::{Delegate, TotalStake};
 use voidwire_msg::version;
 use std::string::String;
-use std::type_name;
+use std::type_name::{Self, TypeName};
 use sui::bcs;
 use sui::clock::Clock;
 use sui::derived_object;
@@ -77,11 +92,42 @@ const EWrongSender: u64 = 20;
 const EOusMismatch: u64 = 21;
 /// An OU named isn't attached to the thread.
 const EOuNotAttached: u64 = 22;
+/// A thread name isn't a name (spec 5): `[a-z0-9][a-z0-9._-]*`, 1 to 64 bytes.
+const EBadName: u64 = 23;
+/// The OU isn't stake-voting.
+const ENotStaked: u64 = 24;
+/// The coin type isn't the OU's staking coin.
+const EWrongCoin: u64 = 25;
+/// The delegate's or the total's staking scope isn't the OU's.
+const EWrongStakeScope: u64 = 26;
+/// Account route: the delegate is bound, or isn't the sender's.
+const ENotOwnDelegate: u64 = 27;
+/// OU-delegate route: the delegate isn't one Armature registered for an OU.
+const ENotOuDelegate: u64 = 28;
+/// OU-delegate route: the OU passed isn't the delegate's voter.
+const EWrongVoter: u64 = 29;
+/// The delegate's weight is below the thread's threshold.
+const EBelowThreshold: u64 = 30;
+/// Creating or moving an "ou-stake" thread needs an account delegate.
+const ENotAccountDelegate: u64 = 31;
+/// The delegate's weight is below `min_propose_bps` of the scope's total.
+const EBelowProposerWeight: u64 = 32;
+/// The sender has rotated this thread at this Sui epoch and threshold, or the
+/// members through their delegate have done so 8 times.
+const ERotationLimit: u64 = 33;
 
 // === Constants ===
 
 const SCOPE_MEMBERS: vector<u8> = b"members";
 const SCOPE_MEMBERS_OU: vector<u8> = b"members-ou";
+const SCOPE_OU_STAKE: vector<u8> = b"ou-stake";
+/// Dynamic field name on an "ou-stake" Thread, as a `String`.
+const ROTATIONS_FIELD: vector<u8> = b"thread.rotations";
+/// Rotations the members through one delegate make between them at one Sui
+/// epoch and threshold.
+const MAX_DELEGATE_ROTATIONS: u64 = 8;
+/// A name's longest length in bytes (spec 5).
+const MAX_NAME_BYTES: u64 = 64;
 
 /// Dynamic field names on a "members-ou" Thread, as `String`s.
 const OUS_FIELD: vector<u8> = b"thread.ous";
@@ -111,16 +157,34 @@ public struct ThreadKey has copy, drop, store {
     nonce: u64,
 }
 
+/// The derivation key of the ID of a thread found by name: an "ou-stake"
+/// thread, or an "ou" thread made with `create_ou_named`. The thread's
+/// `scope`, `scope_data` and a name (spec 5).
+public struct ScopedThreadKey has copy, drop, store {
+    scope: String,
+    scope_data: vector<u8>,
+    name: String,
+}
+
+/// `Thread.scope_data` of an "ou-stake" thread, in BCS.
+public struct OuStakeScope has copy, drop, store {
+    /// The stake-voting OU.
+    ou: ID,
+    /// The thread's own floor. 0 means the OU's `min_vote_power` alone.
+    min_power: u64,
+}
+
 public struct Thread has key {
     id: UID,
     /// Package version gate (6.3).
     version: u64,
     creator: address,
-    /// "members" or "ou".
+    /// "members", "ou", "members-ou" or "ou-stake".
     scope: String,
-    /// The scope's parameters. Empty for "members", the OU's 32-byte ID for "ou".
+    /// The scope's parameters. Empty for "members" and "members-ou", the OU's
+    /// 32-byte ID for "ou", BCS of `OuStakeScope` for "ou-stake".
     scope_data: vector<u8>,
-    /// Always current members. Empty for "ou".
+    /// Always current members. Empty for "ou" and "ou-stake".
     admins: VecSet<address>,
     /// Everyone who has ever been a member. Entries are never deleted.
     members: Table<address, MemberInfo>,
@@ -157,6 +221,10 @@ public struct KeyVersion has store {
     created_by: address,
     /// The OU's encrypt_epoch when created. OU scope only.
     ou_epoch: Option<u64>,
+    /// The Sui epoch it was created in. Every scope.
+    sui_epoch: u64,
+    /// The thread's threshold when created. "ou-stake" scope only.
+    min_power: Option<u64>,
 }
 
 public struct GatewayTerm has copy, drop, store {
@@ -187,6 +255,42 @@ public struct OuEpoch has copy, drop, store {
     encrypt_epoch: u64,
     /// `ou::is_governance_member(ou, sender)`.
     sender_on_board: bool,
+}
+
+/// Proof, for this transaction, that the sender holds a route into a
+/// stake-voting OU's threads: their own account delegate, or an OU delegate
+/// whose voter is an OU on whose board they sit. Made by `stake_member` or
+/// `stake_member_via`, taken by the "ou-stake" functions. It has no `store`,
+/// so it can't outlive the transaction, and no `copy`. It doesn't say whether
+/// the weight reaches a thread's threshold: the function that acts checks
+/// that against the thread.
+public struct StakeMember has drop {
+    ou: ID,
+    /// The OU's staking scope and coin.
+    scope: ID,
+    coin: TypeName,
+    min_vote_power: u64,
+    min_propose_bps: u16,
+    sender: address,
+    delegate: ID,
+    /// True for the sender's own account delegate, false for an OU delegate.
+    account: bool,
+    /// `power_at(delegate, current Sui epoch)`.
+    weight: u64,
+}
+
+/// `thread.rotations` on an "ou-stake" thread: the latest rotation by each
+/// address and through each delegate.
+public struct Rotations has store {
+    by_address: Table<address, RotationMark>,
+    by_delegate: Table<ID, RotationMark>,
+}
+
+/// A rotation's Sui epoch and threshold, and how many were made at them.
+public struct RotationMark has copy, drop, store {
+    sui_epoch: u64,
+    threshold: u64,
+    count: u64,
 }
 
 // === Events ===
@@ -227,6 +331,10 @@ public struct KeyRotated has copy, drop {
     ou_epoch: Option<u64>,
     by: address,
     at_ms: u64,
+    /// As on the `KeyVersion`, so a follower of events can apply the
+    /// "ou-stake" stale rules without reading the key.
+    sui_epoch: u64,
+    min_power: Option<u64>,
 }
 
 public struct GatewayChanged has copy, drop {
@@ -273,6 +381,26 @@ public fun derive_thread_id(registry: &ThreadRegistry, creator: address, nonce: 
     derived_object::derive_address(object::id(registry), ThreadKey { creator, nonce }).to_id()
 }
 
+/// The ID of the thread found by name `name` in `scope` with `scope_data`:
+/// an "ou-stake" thread (`scope_data` from `ou_stake_scope_data`), or an
+/// "ou" thread made with `create_ou_named` (`scope_data` the OU's 32-byte
+/// ID). Clients compute it themselves; this lets them check.
+public fun derive_scoped_thread_id(
+    registry: &ThreadRegistry,
+    scope: String,
+    scope_data: vector<u8>,
+    name: String,
+): ID {
+    let key = ScopedThreadKey { scope, scope_data, name };
+    derived_object::derive_address(object::id(registry), key).to_id()
+}
+
+/// `Thread.scope_data` of OU `ou`'s "ou-stake" threads at `min_power`: BCS
+/// of `OuStakeScope`, the OU's 32 bytes then `u64_le(min_power)`.
+public fun ou_stake_scope_data(ou: ID, min_power: u64): vector<u8> {
+    bcs::to_bytes(&OuStakeScope { ou, min_power })
+}
+
 /// Anyone. Create and share a "members" thread with key version 0 and term 0
 /// at `gateway`, and return its ID, `derive_thread_id(registry, sender,
 /// nonce)`. Each nonce works once per creator.
@@ -301,7 +429,7 @@ public fun create(
 
     let mut thread = new_thread(
         registry,
-        nonce,
+        ThreadKey { creator: ctx.sender(), nonce },
         SCOPE_MEMBERS.to_string(),
         vector[],
         admins,
@@ -322,7 +450,7 @@ public fun create(
         rotation_due,
         at_ms: now,
     });
-    thread.append_key(0, encrypted_key, option::none(), now, creator);
+    thread.append_key(0, encrypted_key, option::none(), now, creator, ctx);
     thread.rotation_due = rotation_due;
     share(thread)
 }
@@ -343,7 +471,7 @@ public fun create_ou(
     assert!(ou.is_governance_member(sender), ENotGovernanceMember);
     let mut thread = new_thread(
         registry,
-        nonce,
+        ThreadKey { creator: ctx.sender(), nonce },
         SCOPE_OU.to_string(),
         object::id(ou).to_bytes(),
         vector[],
@@ -357,6 +485,46 @@ public fun create_ou(
         option::some(ou.encrypt_epoch()),
         clock.timestamp_ms(),
         sender,
+        ctx,
+    );
+    share(thread)
+}
+
+/// OU governance member. As `create_ou`, for an "ou" thread found by name:
+/// its ID is `derive_scoped_thread_id(registry, "ou", ou_id, name)`, so a
+/// reader finds it in one read. Aborts with EBadName unless `name` is a name
+/// (spec 5), and if the OU already has a thread of that name.
+public fun create_ou_named(
+    registry: &mut ThreadRegistry,
+    name: String,
+    ou: &OU,
+    encrypted_key: vector<u8>,
+    gateway: ID,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): ID {
+    let sender = ctx.sender();
+    assert!(ou.is_governance_member(sender), ENotGovernanceMember);
+    assert!(is_name(&name), EBadName);
+    let scope = SCOPE_OU.to_string();
+    let scope_data = object::id(ou).to_bytes();
+    let mut thread = new_thread(
+        registry,
+        ScopedThreadKey { scope, scope_data, name },
+        scope,
+        scope_data,
+        vector[],
+        gateway,
+        clock,
+        ctx,
+    );
+    thread.append_key(
+        0,
+        encrypted_key,
+        option::some(ou.encrypt_epoch()),
+        clock.timestamp_ms(),
+        sender,
+        ctx,
     );
     share(thread)
 }
@@ -408,7 +576,7 @@ public fun remove_members(
     assert!(thread.is_admin(sender), ENotAdmin);
     let now = clock.timestamp_ms();
     thread.close_members(addresses, sender, now);
-    thread.append_key(expected_version, new_encrypted_key, option::none(), now, sender);
+    thread.append_key(expected_version, new_encrypted_key, option::none(), now, sender, ctx);
 }
 
 /// Member. Close the caller's period, drop their admin role if they have one,
@@ -531,6 +699,7 @@ public fun rotate_key(
         option::none(),
         clock.timestamp_ms(),
         sender,
+        ctx,
     );
 }
 
@@ -554,6 +723,7 @@ public fun rotate_key_ou(
         option::some(ou.encrypt_epoch()),
         clock.timestamp_ms(),
         sender,
+        ctx,
     );
 }
 
@@ -609,7 +779,7 @@ public fun create_members_ou(
 
     let mut thread = new_thread(
         registry,
-        nonce,
+        ThreadKey { creator: ctx.sender(), nonce },
         SCOPE_MEMBERS_OU.to_string(),
         vector[],
         admins,
@@ -645,7 +815,7 @@ public fun create_members_ou(
         rotation_due,
         at_ms: now,
     });
-    thread.append_key(0, encrypted_key, option::none(), now, creator);
+    thread.append_key(0, encrypted_key, option::none(), now, creator, ctx);
     thread.record_key_ou_epochs(0, &epochs);
     thread.rotation_due = rotation_due;
     share(thread)
@@ -713,7 +883,7 @@ public fun remove_ous(
             at_ms: now,
         });
     };
-    thread.append_key(expected_version, new_encrypted_key, option::none(), now, sender);
+    thread.append_key(expected_version, new_encrypted_key, option::none(), now, sender, ctx);
     thread.record_key_ou_epochs(expected_version, &epochs);
 }
 
@@ -735,7 +905,7 @@ public fun rotate_key_members_ou(
     thread.assert_covers_attached(&epochs);
     assert!(thread.is_member(sender) || epochs.sender_on_any_board(), ENotMember);
     let now = clock.timestamp_ms();
-    thread.append_key(expected_version, new_encrypted_key, option::none(), now, sender);
+    thread.append_key(expected_version, new_encrypted_key, option::none(), now, sender, ctx);
     thread.record_key_ou_epochs(expected_version, &epochs);
 }
 
@@ -757,8 +927,142 @@ public fun remove_members_members_ou(
     thread.assert_covers_attached(&epochs);
     let now = clock.timestamp_ms();
     thread.close_members(addresses, sender, now);
-    thread.append_key(expected_version, new_encrypted_key, option::none(), now, sender);
+    thread.append_key(expected_version, new_encrypted_key, option::none(), now, sender, ctx);
     thread.record_key_ou_epochs(expected_version, &epochs);
+}
+
+// === "ou-stake" scope ===
+
+/// Anyone. Check that the sender owns `delegate`, an account delegate of
+/// stake-voting OU `ou` in its staking coin `T`, and return a `StakeMember`
+/// with the delegate's weight for this Sui epoch. Aborts with ENotStaked,
+/// EWrongCoin, EWrongStakeScope or ENotOwnDelegate.
+public fun stake_member<T>(ou: &OU, delegate: &Delegate<T>, ctx: &TxContext): StakeMember {
+    let member = new_stake_member(ou, delegate, true, ctx);
+    assert!(!delegate.is_bound() && delegate.delegate_owner() == member.sender, ENotOwnDelegate);
+    member
+}
+
+/// Anyone. Check that `delegate` is an OU delegate of stake-voting OU `ou`
+/// in its staking coin `T`, one Armature's `delegation_ops` registered, that
+/// its voter is `voting_ou`, and that the sender is on `voting_ou`'s board.
+/// Return a `StakeMember` with the delegate's weight for this Sui epoch.
+/// Aborts with ENotStaked, EWrongCoin, EWrongStakeScope, ENotOuDelegate,
+/// EWrongVoter or ENotGovernanceMember.
+public fun stake_member_via<T>(
+    ou: &OU,
+    delegate: &Delegate<T>,
+    voting_ou: &OU,
+    ctx: &TxContext,
+): StakeMember {
+    let member = new_stake_member(ou, delegate, false, ctx);
+    // Anyone can register a bound delegate under a witness of their own that
+    // names any OU. Only Armature's issuer makes it an OU's.
+    assert!(delegation_ops::is_ou_delegate(delegate), ENotOuDelegate);
+    assert!(delegate.bound_voter() == object::id(voting_ou), EWrongVoter);
+    assert!(voting_ou.is_governance_member(member.sender), ENotGovernanceMember);
+    member
+}
+
+/// Owner of an account delegate at proposer weight. Create and share the
+/// "ou-stake" thread `name` of the member's OU at `min_power`, with key
+/// version 0 and term 0 at `gateway`, and return its ID,
+/// `derive_scoped_thread_id(registry, "ou-stake", ou_stake_scope_data(ou,
+/// min_power), name)`. The first thread made under a name is the only one.
+/// It has no admins or members: the OU's stake decides who's in.
+///
+/// Aborts with EBadName unless `name` is a name (spec 5), and as
+/// `set_gateway_ou_stake` does for a member who couldn't move it.
+public fun create_ou_stake<T>(
+    registry: &mut ThreadRegistry,
+    member: StakeMember,
+    total: &TotalStake<T>,
+    name: String,
+    min_power: u64,
+    encrypted_key: vector<u8>,
+    gateway: ID,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): ID {
+    assert!(is_name(&name), EBadName);
+    let threshold = member.threshold(min_power);
+    member.assert_mover(total, threshold, ctx);
+    let scope = SCOPE_OU_STAKE.to_string();
+    let scope_data = ou_stake_scope_data(member.ou, min_power);
+    let mut thread = new_thread(
+        registry,
+        ScopedThreadKey { scope, scope_data, name },
+        scope,
+        scope_data,
+        vector[],
+        gateway,
+        clock,
+        ctx,
+    );
+    df::add(
+        &mut thread.id,
+        ROTATIONS_FIELD.to_string(),
+        Rotations { by_address: table::new(ctx), by_delegate: table::new(ctx) },
+    );
+    thread.push_key(
+        0,
+        encrypted_key,
+        option::none(),
+        option::some(threshold),
+        clock.timestamp_ms(),
+        member.sender,
+        ctx.epoch(),
+    );
+    share(thread)
+}
+
+/// Member, "ou-stake" scope. Add key version `expected_version`, recording
+/// the current Sui epoch and the thread's threshold. Aborts with
+/// EBelowThreshold unless the member's weight reaches the threshold, and
+/// with ERotationLimit if the sender has already rotated this thread at this
+/// Sui epoch and threshold, or the members through the same delegate have
+/// done so 8 times.
+public fun rotate_key_ou_stake(
+    thread: &mut Thread,
+    member: StakeMember,
+    expected_version: u32,
+    new_encrypted_key: vector<u8>,
+    clock: &Clock,
+    ctx: &TxContext,
+) {
+    version::assert_current(thread.version);
+    let threshold = thread.assert_stake_member(&member);
+    let epoch = ctx.epoch();
+    thread.note_rotation(member.sender, member.delegate, epoch, threshold);
+    thread.push_key(
+        expected_version,
+        new_encrypted_key,
+        option::none(),
+        option::some(threshold),
+        clock.timestamp_ms(),
+        member.sender,
+        epoch,
+    );
+}
+
+/// Owner of an account delegate at proposer weight, "ou-stake" scope. Start
+/// a new term at `next` (5.12). `total` is the scope's `TotalStake` in the
+/// OU's coin. Aborts with ENotAccountDelegate for a member through an OU
+/// delegate, EWrongCoin or EWrongStakeScope for another `total`,
+/// EBelowThreshold, or EBelowProposerWeight unless the delegate's weight is
+/// at least `min_propose_bps` of `total_at` for this Sui epoch.
+public fun set_gateway_ou_stake<T>(
+    thread: &mut Thread,
+    member: StakeMember,
+    total: &TotalStake<T>,
+    next: ID,
+    clock: &Clock,
+    ctx: &TxContext,
+) {
+    version::assert_current(thread.version);
+    let threshold = thread.assert_stake_member(&member);
+    member.assert_mover(total, threshold, ctx);
+    thread.push_term(next, clock.timestamp_ms(), member.sender);
 }
 
 // === Gateways ===
@@ -826,6 +1130,36 @@ entry fun seal_approve_members_ou(id: vector<u8>, thread: &Thread, ou: &OU, ctx:
     assert!(thread.is_ou_attached(object::id(ou)), ENoAccess);
     assert!(ou.is_governance_member(ctx.sender()), ENoAccess);
     assert!(thread.is_key_id(&id), ENoAccess);
+}
+
+/// Seal policy, "ou-stake" scope, for the owner of account delegate
+/// `delegate` of the thread's OU. Runs `stake_member`'s checks, then aborts
+/// unless the delegate's weight reaches the thread's threshold and `id`
+/// names a key version.
+entry fun seal_approve_ou_stake<T>(
+    id: vector<u8>,
+    thread: &Thread,
+    ou: &OU,
+    delegate: &Delegate<T>,
+    ctx: &TxContext,
+) {
+    let member = stake_member(ou, delegate, ctx);
+    thread.approve_stake_member(&id, &member);
+}
+
+/// Seal policy, "ou-stake" scope, for someone on the board of `voting_ou`,
+/// the voter of OU delegate `delegate`. Runs `stake_member_via`'s checks,
+/// then as `seal_approve_ou_stake`.
+entry fun seal_approve_ou_stake_via<T>(
+    id: vector<u8>,
+    thread: &Thread,
+    ou: &OU,
+    delegate: &Delegate<T>,
+    voting_ou: &OU,
+    ctx: &TxContext,
+) {
+    let member = stake_member_via(ou, delegate, voting_ou, ctx);
+    thread.approve_stake_member(&id, &member);
 }
 
 // === Reads ===
@@ -929,6 +1263,50 @@ public fun key_ou_epochs(thread: &Thread, key_version: u32): (vector<ID>, vector
     (ous, epochs)
 }
 
+/// `(sui_epoch, min_power)` of a key version: the Sui epoch it was created
+/// in, and on an "ou-stake" thread the thread's threshold then.
+public fun key_stamp(thread: &Thread, key_version: u32): (u64, Option<u64>) {
+    let k = &thread.keys[key_version];
+    (k.sui_epoch, k.min_power)
+}
+
+/// `(ou, min_power)` of an "ou-stake" thread. Aborts with EWrongScope on
+/// another scope.
+public fun ou_stake_scope(thread: &Thread): (ID, u64) {
+    thread.assert_scope(SCOPE_OU_STAKE);
+    let mut data = bcs::new(thread.scope_data);
+    let ou = data.peel_address().to_id();
+    (ou, data.peel_u64())
+}
+
+/// The weight a delegate needs on an "ou-stake" thread now: the higher of
+/// `ou`'s `min_vote_power` and the thread's `min_power`. Aborts with
+/// EWrongOU unless `ou` is the thread's OU.
+public fun ou_stake_threshold(thread: &Thread, ou: &OU): u64 {
+    let (ou_id, min_power) = thread.ou_stake_scope();
+    assert!(ou_id == object::id(ou), EWrongOU);
+    std::u64::max(ou.governance().min_vote_power(), min_power)
+}
+
+/// Whether the rotation limit lets `member` rotate this "ou-stake" thread
+/// now. Doesn't check the threshold.
+public fun may_rotate(thread: &Thread, member: &StakeMember, ctx: &TxContext): bool {
+    let (_, min_power) = thread.ou_stake_scope();
+    thread.rotation_allowed(member.sender, member.delegate, ctx.epoch(), member.threshold(min_power))
+}
+
+/// The OU a `StakeMember` is for.
+public fun stake_member_ou(member: &StakeMember): ID { member.ou }
+
+/// The delegate a `StakeMember` came through.
+public fun stake_member_delegate(member: &StakeMember): ID { member.delegate }
+
+/// True for an account delegate, false for an OU delegate.
+public fun stake_member_is_account(member: &StakeMember): bool { member.account }
+
+/// The delegate's weight for this Sui epoch.
+public fun stake_member_weight(member: &StakeMember): u64 { member.weight }
+
 /// The current term, the index of the home gateway in the history.
 public fun term(thread: &Thread): u32 { (thread.gateways.length() - 1) as u32 }
 
@@ -943,9 +1321,12 @@ public fun gateway_at(thread: &Thread, term: u32): (ID, u64) {
 
 // === Internal ===
 
-fun new_thread(
+/// A thread whose ID is derived from the registry by `key`: a `ThreadKey`,
+/// or a `ScopedThreadKey` for a thread found by name. Aborts if a thread
+/// already has that ID.
+fun new_thread<K: copy + drop + store>(
     registry: &mut ThreadRegistry,
-    nonce: u64,
+    key: K,
     scope: String,
     scope_data: vector<u8>,
     admins: vector<address>,
@@ -957,7 +1338,7 @@ fun new_thread(
     let creator = ctx.sender();
     let now = clock.timestamp_ms();
     let thread = Thread {
-        id: derived_object::claim(&mut registry.id, ThreadKey { creator, nonce }),
+        id: derived_object::claim(&mut registry.id, key),
         version: version::current(),
         creator,
         scope,
@@ -1141,6 +1522,8 @@ fun close_period(thread: &mut Thread, addr: address, now: u64): bool {
     } else false
 }
 
+/// Add a key version, recording the current Sui epoch. Every scope but
+/// "ou-stake".
 fun append_key(
     thread: &mut Thread,
     key_version: u32,
@@ -1148,10 +1531,29 @@ fun append_key(
     ou_epoch: Option<u64>,
     now: u64,
     by: address,
+    ctx: &TxContext,
+) {
+    thread.push_key(key_version, encrypted_key, ou_epoch, option::none(), now, by, ctx.epoch());
+}
+
+fun push_key(
+    thread: &mut Thread,
+    key_version: u32,
+    encrypted_key: vector<u8>,
+    ou_epoch: Option<u64>,
+    min_power: Option<u64>,
+    now: u64,
+    by: address,
+    sui_epoch: u64,
 ) {
     assert!(key_version == thread.key_count, EWrongKeyVersion);
     assert!(is_seal_ciphertext_for(object::id(thread), key_version, &encrypted_key), EBadKeyCiphertext);
-    thread.keys.add(key_version, KeyVersion { encrypted_key, created_at_ms: now, created_by: by, ou_epoch });
+    thread
+        .keys
+        .add(
+            key_version,
+            KeyVersion { encrypted_key, created_at_ms: now, created_by: by, ou_epoch, sui_epoch, min_power },
+        );
     thread.key_count = key_version + 1;
     thread.rotation_due = false;
     event::emit(KeyRotated {
@@ -1160,6 +1562,8 @@ fun append_key(
         ou_epoch,
         by,
         at_ms: now,
+        sui_epoch,
+        min_power,
     });
 }
 
@@ -1209,6 +1613,135 @@ fun assert_scope(thread: &Thread, scope: vector<u8>) {
 fun assert_ou(thread: &Thread, ou: &OU) {
     thread.assert_scope(SCOPE_OU);
     assert!(thread.scope_data == object::id(ou).to_bytes(), EWrongOU);
+}
+
+/// The checks every route shares (ADR 0001 checks 2 and 3), and the
+/// delegate's weight. The caller checks the route.
+fun new_stake_member<T>(
+    ou: &OU,
+    delegate: &Delegate<T>,
+    account: bool,
+    ctx: &TxContext,
+): StakeMember {
+    let gov = ou.governance();
+    assert!(gov.is_staked(), ENotStaked);
+    // Anyone can open the same staking scope under a worthless coin, so a
+    // delegate of another coin must not count.
+    let coin = type_name::with_defining_ids<T>();
+    assert!(gov.staked_coin() == coin, EWrongCoin);
+    let scope = gov.staked_scope();
+    assert!(delegate.delegate_scope() == scope, EWrongStakeScope);
+    StakeMember {
+        ou: object::id(ou),
+        scope,
+        coin,
+        min_vote_power: gov.min_vote_power(),
+        min_propose_bps: gov.min_propose_bps(),
+        sender: ctx.sender(),
+        delegate: object::id(delegate),
+        account,
+        weight: delegate.power_at(ctx.epoch(), ctx),
+    }
+}
+
+/// A thread's threshold for this member's OU: the higher of the OU's
+/// `min_vote_power` and the thread's `min_power`.
+fun threshold(member: &StakeMember, min_power: u64): u64 {
+    std::u64::max(member.min_vote_power, min_power)
+}
+
+/// Abort unless `thread` is an "ou-stake" thread of the member's OU and the
+/// member's weight reaches its threshold. Returns the threshold.
+fun assert_stake_member(thread: &Thread, member: &StakeMember): u64 {
+    thread.assert_scope(SCOPE_OU_STAKE);
+    let (ou, min_power) = thread.ou_stake_scope();
+    assert!(ou == member.ou, EWrongOU);
+    let threshold = member.threshold(min_power);
+    assert!(member.weight >= threshold, EBelowThreshold);
+    threshold
+}
+
+/// `seal_approve_ou_stake*` after the route checks: the thread is an
+/// "ou-stake" thread of this OU, the weight reaches its threshold and `id`
+/// names a key version.
+fun approve_stake_member(thread: &Thread, id: &vector<u8>, member: &StakeMember) {
+    assert!(*thread.scope.as_bytes() == SCOPE_OU_STAKE, ENoAccess);
+    let (ou, min_power) = thread.ou_stake_scope();
+    assert!(ou == member.ou, ENoAccess);
+    assert!(member.weight >= member.threshold(min_power), ENoAccess);
+    assert!(thread.is_key_id(id), ENoAccess);
+}
+
+/// Abort unless the member may create or move an "ou-stake" thread at
+/// `threshold` (ADR 0001, decision 4): an account delegate whose weight
+/// reaches the threshold and is at least `min_propose_bps` of `total_at`,
+/// where `total` is the scope's `TotalStake` in the OU's coin. A `TotalStake`
+/// is derived from the staking registry by coin and scope, so these two
+/// checks make it the scope's own.
+fun assert_mover<T>(member: &StakeMember, total: &TotalStake<T>, threshold: u64, ctx: &TxContext) {
+    assert!(member.account, ENotAccountDelegate);
+    assert!(type_name::with_defining_ids<T>() == member.coin, EWrongCoin);
+    assert!(total.total_scope() == member.scope, EWrongStakeScope);
+    assert!(member.weight >= threshold, EBelowThreshold);
+    let total_weight = total.total_at(ctx.epoch(), ctx);
+    assert!(gte_bps(member.weight, total_weight, member.min_propose_bps as u64), EBelowProposerWeight);
+}
+
+/// Armature's `utils::gte_bps`: `weight / total >= bps / 10_000`.
+fun gte_bps(weight: u64, total: u64, bps: u64): bool {
+    (weight as u128) * 10_000 >= (bps as u128) * (total as u128)
+}
+
+fun rotations(thread: &Thread): &Rotations {
+    df::borrow(&thread.id, ROTATIONS_FIELD.to_string())
+}
+
+/// Whether `sender` may rotate through `delegate` at this Sui epoch and
+/// threshold: once per address, and 8 times per delegate.
+fun rotation_allowed(thread: &Thread, sender: address, delegate: ID, epoch: u64, threshold: u64): bool {
+    let r = thread.rotations();
+    let by_address_ok = !r.by_address.contains(sender) || !r.by_address[sender].at(epoch, threshold);
+    let by_delegate_ok = !r.by_delegate.contains(delegate) || {
+        let mark = &r.by_delegate[delegate];
+        !mark.at(epoch, threshold) || mark.count < MAX_DELEGATE_ROTATIONS
+    };
+    by_address_ok && by_delegate_ok
+}
+
+/// Count a rotation by `sender` through `delegate`, or abort with
+/// ERotationLimit (ADR 0001, decision 2).
+fun note_rotation(thread: &mut Thread, sender: address, delegate: ID, epoch: u64, threshold: u64) {
+    assert!(thread.rotation_allowed(sender, delegate, epoch, threshold), ERotationLimit);
+    let fresh = RotationMark { sui_epoch: epoch, threshold, count: 1 };
+    let r = df::borrow_mut<String, Rotations>(&mut thread.id, ROTATIONS_FIELD.to_string());
+    if (r.by_address.contains(sender)) {
+        let mark = &mut r.by_address[sender];
+        *mark = fresh;
+    } else r.by_address.add(sender, fresh);
+    if (!r.by_delegate.contains(delegate)) {
+        r.by_delegate.add(delegate, fresh);
+    } else {
+        let mark = &mut r.by_delegate[delegate];
+        if (mark.at(epoch, threshold)) mark.count = mark.count + 1 else *mark = fresh;
+    };
+}
+
+fun at(mark: &RotationMark, epoch: u64, threshold: u64): bool {
+    mark.sui_epoch == epoch && mark.threshold == threshold
+}
+
+/// A name as spec 5 defines one: `[a-z0-9][a-z0-9._-]*`, 1 to 64 bytes.
+fun is_name(name: &String): bool {
+    let b = name.as_bytes();
+    let n = b.length();
+    if (n == 0 || n > MAX_NAME_BYTES) return false;
+    if (!is_lower_or_digit(b[0])) return false;
+    // '.', '_' and '-'.
+    b.all!(|c| is_lower_or_digit(*c) || *c == 0x2e || *c == 0x5f || *c == 0x2d)
+}
+
+fun is_lower_or_digit(c: u8): bool {
+    (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39)
 }
 
 /// True if `id` is this thread's ID ‖ u32_le(v) for an existing version v.
@@ -1281,6 +1814,46 @@ public fun seal_approve_members_ou_for_testing(
     ctx: &TxContext,
 ) {
     seal_approve_members_ou(id, thread, ou, ctx)
+}
+
+#[test_only]
+public fun seal_approve_ou_stake_for_testing<T>(
+    thread: &Thread,
+    id: vector<u8>,
+    ou: &OU,
+    delegate: &Delegate<T>,
+    ctx: &TxContext,
+) {
+    seal_approve_ou_stake(id, thread, ou, delegate, ctx)
+}
+
+#[test_only]
+public fun seal_approve_ou_stake_via_for_testing<T>(
+    thread: &Thread,
+    id: vector<u8>,
+    ou: &OU,
+    delegate: &Delegate<T>,
+    voting_ou: &OU,
+    ctx: &TxContext,
+) {
+    seal_approve_ou_stake_via(id, thread, ou, delegate, voting_ou, ctx)
+}
+
+/// `derive_scoped_thread_id` under any parent, to compare with
+/// scripts/derive_thread_id.py.
+#[test_only]
+public fun derive_scoped_for_testing(
+    parent: ID,
+    scope: String,
+    scope_data: vector<u8>,
+    name: String,
+): ID {
+    derived_object::derive_address(parent, ScopedThreadKey { scope, scope_data, name }).to_id()
+}
+
+#[test_only]
+public fun key_rotated_stamp(e: &KeyRotated): (u32, u64, Option<u64>) {
+    (e.key_version, e.sui_epoch, e.min_power)
 }
 
 #[test_only]

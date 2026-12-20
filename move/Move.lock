@@ -19,14 +19,26 @@ deps = { MoveStdlib = "MoveStdlib" }
 [pinned.localnet.armature]
 source = { local = "mocks/armature" }
 use_environment = "localnet"
+manifest_digest = "27C471D4DB8B8DCE1A80CF2992FA65E4C7E13E6400420E2EE41CF6D6A03011B7"
+deps = { armature_staking = "armature_staking", std = "MoveStdlib", sui = "Sui" }
+
+[pinned.localnet.armature_proposals]
+source = { local = "mocks/armature_proposals" }
+use_environment = "localnet"
+manifest_digest = "50B531AA3A044CB2339EF6ACE7D17AFA840F939497D419DCB4D516B43C21449A"
+deps = { armature = "armature", armature_staking = "armature_staking", std = "MoveStdlib", sui = "Sui" }
+
+[pinned.localnet.armature_staking]
+source = { local = "mocks/armature_staking" }
+use_environment = "localnet"
 manifest_digest = "EAE83E4C2C7D5B4EF605145EE3703A5AF265593E686986BA5E58EE3F5D5E884F"
 deps = { std = "MoveStdlib", sui = "Sui" }
 
 [pinned.localnet.voidwire_msg]
 source = { root = true }
 use_environment = "localnet"
-manifest_digest = "E1B78405130B0917B9AABA5FD8E5475432C75DB276511B8F754E32502C0DAE46"
-deps = { armature = "armature", std = "MoveStdlib", sui = "Sui", walrus = "walrus" }
+manifest_digest = "0329961A69DBA5A6CB2D37A77DFA1D539E4B207A08DE62C5122000F10BFBBA82"
+deps = { armature = "armature", armature_proposals = "armature_proposals", armature_staking = "armature_staking", std = "MoveStdlib", sui = "Sui", walrus = "walrus" }
 
 [pinned.localnet.walrus]
 source = { local = "mocks/walrus" }
@@ -64,6 +76,12 @@ use_environment = "testnet"
 manifest_digest = "037CD7E2987C96597A3586872247CFC1957C3C4A4EA6393B28F4ABF08D95B5C6"
 deps = { armature_staking = "armature_staking", std = "MoveStdlib", sui = "Sui" }
 
+[pinned.testnet.armature_proposals]
+source = { local = "mocks/armature_proposals" }
+use_environment = "testnet"
+manifest_digest = "35DA21FD81BE51B6582E5FE15BC57BB124BC4ADC91EE4CAF27183DBA4DC96DEE"
+deps = { armature = "armature", armature_staking = "armature_staking", std = "MoveStdlib", sui = "Sui" }
+
 [pinned.testnet.armature_staking]
 source = { local = "mocks/armature_staking" }
 use_environment = "testnet"
@@ -73,8 +91,8 @@ deps = { std = "MoveStdlib", sui = "Sui" }
 [pinned.testnet.voidwire_msg]
 source = { root = true }
 use_environment = "testnet"
-manifest_digest = "B80911C4B865A48B5B39B89AA842BB174CDBEC78740BBB9DA31C9B773F056CED"
-deps = { armature = "armature", std = "MoveStdlib", sui = "Sui", walrus = "walrus" }
+manifest_digest = "264169AA3540D4323553C082837970B8CAE5E57C8946B5D3370E5233587A1F48"
+deps = { armature = "armature", armature_proposals = "armature_proposals", armature_staking = "armature_staking", std = "MoveStdlib", sui = "Sui", walrus = "walrus" }
 
 [pinned.testnet.wal]
 source = { git = "https://github.com/MystenLabs/walrus.git", subdir = "testnet-contracts/wal", rev = "17849f4023fa89c4aff523741cc1c90dcf49765e" }

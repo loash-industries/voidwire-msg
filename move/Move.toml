@@ -19,6 +19,10 @@ localnet = "00000000"
 [dependencies]
 walrus = { git = "https://github.com/MystenLabs/walrus.git", subdir = "testnet-contracts/walrus", rev = "17849f4023fa89c4aff523741cc1c90dcf49765e" }
 armature = { local = "mocks/armature" }
+# `ou-stake` threads (ADR 0001) read delegates from armature_staking and ask
+# armature_proposals whether a bound delegate is an OU's.
+armature_staking = { local = "mocks/armature_staking" }
+armature_proposals = { local = "mocks/armature_proposals" }
 
 [dep-replacements.mainnet]
 walrus = { git = "https://github.com/MystenLabs/walrus.git", subdir = "mainnet-contracts/walrus", rev = "17849f4023fa89c4aff523741cc1c90dcf49765e" }

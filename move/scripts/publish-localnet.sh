@@ -117,18 +117,24 @@ published_id() {
 }
 
 publish "$WORK/move/mocks/walrus" "$WORK/walrus.json"
-# The Armature mock depends on this stand-in, as the real package does on armature_staking.
+# The Armature mock depends on the staking mock, as the real package does on
+# armature_staking, and the proposals mock on both.
 publish "$WORK/move/mocks/armature_staking" "$WORK/armature_staking.json"
 publish "$WORK/move/mocks/armature" "$WORK/armature.json"
+publish "$WORK/move/mocks/armature_proposals" "$WORK/armature_proposals.json"
 publish "$WORK/move" "$WORK/root.json"
 
 WALRUS_ID="$(published_id "$WORK/walrus.json")"
 ARMATURE_ID="$(published_id "$WORK/armature.json")"
+STAKING_ID="$(published_id "$WORK/armature_staking.json")"
+PROPOSALS_ID="$(published_id "$WORK/armature_proposals.json")"
+STAKING_REGISTRY_ID="$(jq -r '.objectChanges[] | select(.objectType? // "" | endswith("::staking::StakingRegistry")) | .objectId' "$WORK/armature_staking.json")"
 PACKAGE_ID="$(published_id "$WORK/root.json")"
 REGISTRY_ID="$(jq -r '.objectChanges[] | select(.objectType? // "" | endswith("::thread::ThreadRegistry")) | .objectId' "$WORK/root.json")"
 UPGRADE_CAP_ID="$(jq -r '.objectChanges[] | select(.objectType? == "0x2::package::UpgradeCap") | .objectId' "$WORK/root.json")"
 PUBLISH_DIGEST="$(jq -r '.digest' "$WORK/root.json")"
 log "package $PACKAGE_ID, walrus mock $WALRUS_ID, armature mock $ARMATURE_ID"
+log "staking mock $STAKING_ID (registry $STAKING_REGISTRY_ID), proposals mock $PROPOSALS_ID"
 
 # The sealer mints its GatewayCap.
 sui client switch --address sealer >/dev/null
@@ -140,7 +146,7 @@ log "gateway $GATEWAY_CAP_ID"
 sui keytool export --key-identity sealer --json | jq -r '.exportedPrivateKey' > "$DEPLOY_DIR/sealer.key"
 chmod 600 "$DEPLOY_DIR/sealer.key"
 
-for v in PACKAGE_ID REGISTRY_ID UPGRADE_CAP_ID WALRUS_ID ARMATURE_ID GATEWAY_CAP_ID; do
+for v in PACKAGE_ID REGISTRY_ID UPGRADE_CAP_ID WALRUS_ID ARMATURE_ID STAKING_ID PROPOSALS_ID STAKING_REGISTRY_ID GATEWAY_CAP_ID; do
   case "${!v}" in 0x*) ;; *) log "could not read $v"; exit 1 ;; esac
 done
 
@@ -151,6 +157,7 @@ jq -n \
   --arg pkg "$PACKAGE_ID" --arg upgrade_cap "$UPGRADE_CAP_ID" \
   --arg registry "$REGISTRY_ID" --arg cap "$GATEWAY_CAP_ID" --arg sealer "$SEALER" \
   --arg walrus "$WALRUS_ID" --arg armature "$ARMATURE_ID" \
+  --arg staking "$STAKING_ID" --arg proposals "$PROPOSALS_ID" --arg staking_registry "$STAKING_REGISTRY_ID" \
   --arg digest "$PUBLISH_DIGEST" \
   '{
     network: "localnet",
@@ -169,6 +176,9 @@ jq -n \
     walrus_package_id: $walrus,
     walrus_mock: true,
     armature_package_id: $armature,
+    armature_staking_package_id: $staking,
+    armature_proposals_package_id: $proposals,
+    staking_registry_id: $staking_registry,
     armature_mock: true,
     seal: null,
     publish_digest: $digest

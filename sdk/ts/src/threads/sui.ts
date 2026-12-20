@@ -132,12 +132,47 @@ export const ThreadLayout = bcs.struct('Thread', {
 });
 export const MemberPeriodLayout = bcs.struct('MemberPeriod', { added_at_ms: bcs.u64(), removed_at_ms: bcs.option(bcs.u64()) });
 export const MemberInfoLayout = bcs.struct('MemberInfo', { periods: bcs.vector(MemberPeriodLayout), added_by: Address });
+/** A key version, from the "ou-stake" publish on (ADR 0001). */
 export const KeyVersionLayout = bcs.struct('KeyVersion', {
   encrypted_key: bcs.byteVector(),
   created_at_ms: bcs.u64(),
   created_by: Address,
   ou_epoch: bcs.option(bcs.u64()),
+  /** The Sui epoch it was created in. */
+  sui_epoch: bcs.u64(),
+  /** The thread's threshold when created. "ou-stake" scope only. */
+  min_power: bcs.option(bcs.u64()),
 });
+/** A key version from a package before the "ou-stake" publish. Testnet runs one until then. */
+export const KeyVersionLayoutV5 = bcs.struct('KeyVersionV5', {
+  encrypted_key: bcs.byteVector(),
+  created_at_ms: bcs.u64(),
+  created_by: Address,
+  ou_epoch: bcs.option(bcs.u64()),
+});
+
+/**
+ * A key version in either layout. The thread object is the same in both, so
+ * the key's bytes decide: the newer layout only appends fields, so reading
+ * older bytes with it runs past the end and throws.
+ */
+export function parseKeyVersion(bytes: Uint8Array) {
+  let k: { encrypted_key: number[] | Uint8Array; created_at_ms: string | number | bigint; created_by: string; ou_epoch: string | number | bigint | null; sui_epoch?: string | number | bigint; min_power?: string | number | bigint | null };
+  try {
+    k = KeyVersionLayout.parse(bytes);
+  } catch {
+    k = KeyVersionLayoutV5.parse(bytes);
+  }
+  return {
+    encryptedKey: asBytes(k.encrypted_key),
+    createdAtMs: Number(k.created_at_ms),
+    createdBy: normalizeId(k.created_by),
+    ouEpoch: k.ou_epoch == null ? undefined : BigInt(k.ou_epoch),
+    /** Undefined from a package before the "ou-stake" publish. */
+    suiEpoch: k.sui_epoch == null ? undefined : BigInt(k.sui_epoch),
+    minPower: k.min_power == null ? undefined : BigInt(k.min_power),
+  };
+}
 export const ThreadKeyLayout = bcs.struct('ThreadKey', { creator: Address, nonce: bcs.u64() });
 const VecMap = <K, V>(name: string, key: K, value: V) => bcs.struct(name, { contents: bcs.vector(bcs.struct(`${name}Entry`, { key: key as any, value: value as any })) });
 /** `thread.ous`: VecMap<ID, OuAttachment> (6.1). */
@@ -376,13 +411,7 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
   async function readKeyVersion(thread: ThreadInfo, v: number) {
     if (!thread.keysTableId) throw new Error('thread has no keys table');
     const r = await opts.client.getDynamicField({ parentId: thread.keysTableId, name: { type: 'u32', bcs: bcs.u32().serialize(v).toBytes() } });
-    const k = KeyVersionLayout.parse(r.dynamicField.value.bcs);
-    return {
-      encryptedKey: asBytes(k.encrypted_key),
-      createdAtMs: Number(k.created_at_ms),
-      createdBy: normalizeId(k.created_by),
-      ouEpoch: k.ou_epoch == null ? undefined : BigInt(k.ou_epoch),
-    };
+    return parseKeyVersion(r.dynamicField.value.bcs);
   }
 
   const isNotFound = (e: unknown) => /not.?found|does not exist|NotFound/i.test(String((e as Error)?.message ?? e));

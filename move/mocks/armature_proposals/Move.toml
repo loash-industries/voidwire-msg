@@ -1,0 +1,28 @@
+# Interface and localnet mock for Armature's `armature_proposals` package.
+#
+# voidwire_msg uses one thing from it for `ou-stake` threads (ADR 0001):
+# `delegation_ops::is_ou_delegate`, which says whether a bound delegate is an
+# OU's, registered by Armature's own `DelegationAuth`. This package declares it,
+# and `DelegationAuth`, with the real signatures as of Armature PR 236 (commit
+# 6b40f7c).
+#
+# - On localnet it is published as is (scripts/publish-localnet.sh), after the
+#   Armature mock. Its `mock_*` functions stand in for the JoinAsDelegate and
+#   AssignDelegateVoter handlers, which are the only code that can make the
+#   witness.
+# - On testnet there is no Published.toml yet. `delegation_ops` ships in the
+#   upgrade of `armature_proposals` that contains PR 236. When Armature
+#   releases it, add a Published.toml from Armature's own (its `live`
+#   environment, original ID 0xab440115…735b), as ../armature has.
+[package]
+name = "armature_proposals"
+edition = "2024"
+
+# Same placeholder build env as ../../Move.toml.
+[environments]
+localnet = "00000000"
+
+# The real package depends on both, so linking to it needs them in the graph.
+[dependencies]
+armature = { local = "../armature" }
+armature_staking = { local = "../armature_staking" }

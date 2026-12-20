@@ -3,10 +3,16 @@
 /// testnet. A config is a board roster or a staked one, as in the real package
 /// (0x32b1f98d…9a32). Tenures count roster versions, not time: a member serves
 /// from roster version `joined` until version `left`.
+///
+/// The staked accessors (`is_staked` to `min_propose_bps`) are the real
+/// public functions, with their signatures and their abort on a board.
 module armature::governance;
 
 use std::type_name::TypeName;
 use sui::table::{Self, Table};
+
+/// The real code, for a staked accessor called on a board.
+const ENotStakedGovernance: u64 = 5;
 
 /// Same variants and fields as the real enum.
 public enum GovernanceConfig has store {
@@ -47,14 +53,72 @@ public(package) fun new_board(board: vector<address>, ctx: &mut TxContext): Gove
 
 /// A staked config for `coin`, scoped to `scope` as the real one is to its
 /// OU's ID. Nobody is a board member of it.
-public(package) fun new_staked(coin: TypeName, scope: ID): GovernanceConfig {
+public(package) fun new_staked(
+    coin: TypeName,
+    scope: ID,
+    min_vote_power: u64,
+    min_propose_bps: u16,
+): GovernanceConfig {
     GovernanceConfig::Staked {
         coin,
         scope,
         min_quorum: 1,
-        min_vote_power: 1,
-        min_propose_bps: 1,
+        min_vote_power,
+        min_propose_bps,
         executors: vector[],
+    }
+}
+
+// === Real staked accessors ===
+
+public fun is_staked(self: &GovernanceConfig): bool {
+    match (self) {
+        GovernanceConfig::Staked { .. } => true,
+        GovernanceConfig::Board { .. } => false,
+    }
+}
+
+public fun staked_coin(self: &GovernanceConfig): TypeName {
+    match (self) {
+        GovernanceConfig::Staked { coin, .. } => *coin,
+        GovernanceConfig::Board { .. } => abort ENotStakedGovernance,
+    }
+}
+
+public fun staked_scope(self: &GovernanceConfig): ID {
+    match (self) {
+        GovernanceConfig::Staked { scope, .. } => *scope,
+        GovernanceConfig::Board { .. } => abort ENotStakedGovernance,
+    }
+}
+
+public fun min_vote_power(self: &GovernanceConfig): u64 {
+    match (self) {
+        GovernanceConfig::Staked { min_vote_power, .. } => *min_vote_power,
+        GovernanceConfig::Board { .. } => abort ENotStakedGovernance,
+    }
+}
+
+public fun min_propose_bps(self: &GovernanceConfig): u16 {
+    match (self) {
+        GovernanceConfig::Staked { min_propose_bps, .. } => *min_propose_bps,
+        GovernanceConfig::Board { .. } => abort ENotStakedGovernance,
+    }
+}
+
+/// As the real SetStakedParams handler, for the two parameters this mock's
+/// users read.
+public(package) fun set_staked_params(
+    self: &mut GovernanceConfig,
+    new_min_vote_power: u64,
+    new_min_propose_bps: u16,
+) {
+    match (self) {
+        GovernanceConfig::Staked { min_vote_power, min_propose_bps, .. } => {
+            *min_vote_power = new_min_vote_power;
+            *min_propose_bps = new_min_propose_bps;
+        },
+        GovernanceConfig::Board { .. } => abort ENotStakedGovernance,
     }
 }
 
