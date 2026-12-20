@@ -15,6 +15,7 @@
 # volume: when deployment.json moves to a new package, add a new one here.
 # Older volumes keep the retired gateways' data until you delete them:
 #   relay-testnet-pgdata   package 0xbdba…2602, cap 0xb86f…201a (retired)
+#   relay-testnet-31d94dea-pgdata   package 0x31d9…df91, cap 0x52e1…ff8c (retired)
 services:
   relay-testnet-postgres:
     profiles: ["testnet"]
@@ -24,7 +25,7 @@ services:
       POSTGRES_PASSWORD: voidwire
       POSTGRES_DB: voidwire_msg
     volumes:
-      - relay-testnet-31d94dea-pgdata:/var/lib/postgresql/data
+      - relay-testnet-9d8caa40-pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U voidwire -d voidwire_msg"]
       interval: 2s
@@ -53,5 +54,5 @@ services:
         condition: service_healthy
 
 volumes:
-  # package 0x31d94dea…7df91, cap 0x52e1…ff8c
-  relay-testnet-31d94dea-pgdata:
+  # package 0x9d8caa40…a821b, cap 0xc04f…5d80
+  relay-testnet-9d8caa40-pgdata:

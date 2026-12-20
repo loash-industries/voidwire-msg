@@ -12,7 +12,7 @@ The current testnet deployment is in [`deploy/testnet/deployment.json`](../deplo
 
 | Network | MVR name | Package (original ID) | `ThreadRegistry` |
 |---|---|---|---|
-| testnet | `@voidwire/msg-c8-live-v0` (not registered yet) | `0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91` | `0x648ef26309cd180fafcf239ca1aa32689bb86f382f39d15c9f702af0e690abb3` |
+| testnet | `@voidwire/msg-c8-live-v1` (not registered yet) | `0x9d8caa40eaf9dce5b7f25dafe1c099db61f1a6cfacbdd59a8a3aed1743ba821b` | `0x35449ba89d7e396909e87af7ddbf6d7214b4434587bad512fa8ded4f00d51f48` |
 
 The MVR names follow the loash-industries scheme, `@<namespace>/<package>-c<cycle>-<world-env>-v<N>` on testnet. The testnet lineage links Armature's cycle 8 `live` package (`@armature/framework-c8-live-v0`), so it's labelled `c8-live`. An upgrade keeps the name. A fresh publish takes the next `-v<N>`. Mainnet will be `@voidwire/msg-v0`. The package was published as `quilt_relay` and renamed in source only. The named address isn't stored on chain, so upgrades are unaffected.
 
