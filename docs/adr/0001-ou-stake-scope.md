@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted, 2026-12-20 |
 | Date | 2026-12-19 |
 | Changes | Spec 5.2, 5.4, 5.7, 5.11, 5.12, 6.1, 7.2, 7.4, 7.7, 7.9, 8.2, 8.3, 9, 11, 12, 14.2, Appendix B, `registry.md` and `docs/user-experiences.md` |
 | Depends on | [Armature PR 236](https://github.com/loash-industries/armature/pull/236), read at commit `38e79f2`, and a further change to `armature_staking` that isn't proposed yet (see "Dependencies and release order") |
@@ -234,8 +234,8 @@ The delegate object answers step 1 for about the last 15 epochs. It also answers
 
 ## Dependencies and release order
 
-1. Armature merges PR 236 and upgrades `armature_staking`, then `armature_proposals`, to the versions that contain it. This must happen before `armature_staking` is made immutable.
-2. Voidwire Msg publishes the package with the `ou-stake` scope, linked to those versions.
+1. Armature merges PR 236 and upgrades `armature_staking`, then `armature_proposals`, to the versions that contain it. This must happen before `armature_staking` is made immutable. Done on 2026-12-20 on Armature's `live` environment: `armature_staking` v2 at `0xc3ff3cb9…87c3` and `armature_proposals` v2 at `0xbfbc37ad…d776`, from PR 236's merge, which includes the `redelegate_held` and `set_bound_voter` traces below.
+2. Voidwire Msg publishes the package with the `ou-stake` scope, linked to those versions, in the same fresh publish as ADR 0003's versioned body.
 3. Gateway, then SDK, then apps.
 
 Wanted from Armature, blocking for a mainnet publish:

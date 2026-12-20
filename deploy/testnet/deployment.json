@@ -4,14 +4,17 @@
   "rpc_url": "https://fullnode.testnet.sui.io:443",
   "grpc_url": "https://fullnode.testnet.sui.io:443",
   "graphql_url": "https://graphql.testnet.sui.io/graphql",
-  "package_id": "0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91",
-  "original_package_id": "0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91",
-  "upgrade_cap_id": "0xc73f594373c407b7c0a3b20942bd75e3c1477104f2adcbffba097ba0048df326",
-  "thread_registry_id": "0x648ef26309cd180fafcf239ca1aa32689bb86f382f39d15c9f702af0e690abb3",
-  "gateway_cap_id": "0x52e1a02540e701ccad92a96de27e6a92cf18711ba6e983879b160f39223eff8c",
+  "package_id": "0x9d8caa40eaf9dce5b7f25dafe1c099db61f1a6cfacbdd59a8a3aed1743ba821b",
+  "original_package_id": "0x9d8caa40eaf9dce5b7f25dafe1c099db61f1a6cfacbdd59a8a3aed1743ba821b",
+  "upgrade_cap_id": "0x288c416e2f89a61476d4a2d183cdb3f0508706814669cb48851fae6227d38a5e",
+  "thread_registry_id": "0x35449ba89d7e396909e87af7ddbf6d7214b4434587bad512fa8ded4f00d51f48",
+  "gateway_cap_id": "0xc04f0e0738114025ec88b57b0390930ce143696f101ca050e61df1ba77f95d80",
   "walrus_package_id": "0xd84704c17fc870b8764832c535aa6b11f21a95cd6f5bb38a9b07d2cf42220c66",
   "walrus_mock": false,
   "armature_package_id": "0x32b1f98d0083a082e6b75a62471960c07f54efc6f37bf620278d06b2fd8e9a32",
+  "armature_staking_package_id": "0xdaadaa80a26f772cb0fb9d8ed8ecc1562b70f3382840e8909bb065acba7c8ed7",
+  "armature_proposals_package_id": "0xab440115e2c3653d89260fd80d02591200c8cec5eb835a839cc623e982dc735b",
+  "staking_registry_id": "0xfadf4c08a29b1b9c520f48fb5f856f557bf31e1869e54f4885bbeb2ffae71a34",
   "armature_mock": false,
   "seal": {
     "key_servers": [
@@ -21,5 +24,5 @@
     "threshold": 2
   },
   "publisher": "0xe788b6ce6a6d972a6cf1fdc30f508de6ab76ccdd182c3f3de7d6663c4243aeab",
-  "publish_digest": "GCaPaJihea79eXrutKJL4PJRxFvmC2uefrc9QDPvNg6R"
+  "publish_digest": "4J2q56ywF5zo2QVsJ1kSivhLLshsLzRj9S8w7Ju4QCgi"
 }

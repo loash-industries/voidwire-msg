@@ -1,7 +1,7 @@
 /// Package version gate (spec 6.3).
 ///
-/// `Thread` and `GatewayCap` record the package version that last migrated
-/// them. Mutating functions abort unless that equals `VERSION`, so after an
+/// A `Thread`'s body (`ThreadV1`) and `GatewayCap` record the package version
+/// that last migrated them. Mutating functions abort unless that equals `VERSION`, so after an
 /// upgrade nobody can use an old package version to get around new rules.
 /// Read-only checks, `seal_approve` included, don't check the version, so keys
 /// stay available while objects migrate.

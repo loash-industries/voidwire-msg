@@ -10,10 +10,8 @@
 #   Armature mock. Its `mock_*` functions stand in for the JoinAsDelegate and
 #   AssignDelegateVoter handlers, which are the only code that can make the
 #   witness.
-# - On testnet there is no Published.toml yet. `delegation_ops` ships in the
-#   upgrade of `armature_proposals` that contains PR 236. When Armature
-#   releases it, add a Published.toml from Armature's own (its `live`
-#   environment, original ID 0xab440115…735b), as ../armature has.
+# - On testnet, Published.toml points it at the real package: v2, the
+#   upgrade of `armature_proposals` that contains PR 236.
 [package]
 name = "armature_proposals"
 edition = "2024"

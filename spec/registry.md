@@ -217,19 +217,22 @@ Readers match object and event types by full type, package ID included (spec 6).
 
 | Network | Types | Package ID |
 |---|---|---|
-| testnet | Every Voidwire Msg type, `members-ou` types included | `0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91` |
+| testnet | Every Voidwire Msg type, `members-ou` and `ou-stake` types included | `0x9d8caa40eaf9dce5b7f25dafe1c099db61f1a6cfacbdd59a8a3aed1743ba821b` |
 | testnet | Armature's `OU`, the package the live OUs belong to | `0x32b1f98d0083a082e6b75a62471960c07f54efc6f37bf620278d06b2fd8e9a32` |
+| testnet | Armature's `Delegate`, `TotalStake` and `StakingRegistry` (`armature_staking` v1) | `0xdaadaa80a26f772cb0fb9d8ed8ecc1562b70f3382840e8909bb065acba7c8ed7` |
+| testnet | Armature's `BindingKey`, added in `armature_staking` v2 | `0xc3ff3cb948c77708ad260a950ab185944a9187f9868e5bf2e82eaaaa45f887c3` |
+| testnet | Armature's `DelegationAuth`, added in `armature_proposals` v2 | `0xbfbc37ad6f1f7c4aee77e9f55f5b62cd4f158ca11cb4bd761a2b27a8ddb8d776` |
 | testnet | Walrus's `Blob` | `0xd84704c17fc870b8764832c535aa6b11f21a95cd6f5bb38a9b07d2cf42220c66`, Walrus's original ID. Calls go to its current version, `0x7d3b2086…` at version 4 today, which changes when Walrus upgrades |
 
 ## Deployments
 
 | Network | MVR name | Package (original ID) | `ThreadRegistry` | Links Armature | Seal |
 |---|---|---|---|---|---|
-| testnet | `@voidwire/msg-c8-live-v0` (not registered yet) | `0x31d94dea1d5ed98ad29172b3f3f4f2238d4e7114b42f076c78e09d35bbe7df91` | `0x648ef26309cd180fafcf239ca1aa32689bb86f382f39d15c9f702af0e690abb3` | `0x32b1f98d0083a082e6b75a62471960c07f54efc6f37bf620278d06b2fd8e9a32` | Mysten testnet 1 and 2, threshold 2 |
+| testnet | `@voidwire/msg-c8-live-v1` (not registered yet) | `0x9d8caa40eaf9dce5b7f25dafe1c099db61f1a6cfacbdd59a8a3aed1743ba821b` | `0x35449ba89d7e396909e87af7ddbf6d7214b4434587bad512fa8ded4f00d51f48` | `0x32b1f98d0083a082e6b75a62471960c07f54efc6f37bf620278d06b2fd8e9a32`, with `armature_staking` v2 and `armature_proposals` v2 | Mysten testnet 1 and 2, threshold 2 |
 
 The package was published as `quilt_relay`. The Move package name isn't stored on chain, so the rename to `voidwire_msg` doesn't affect upgrades. Mainnet will be `@voidwire/msg-v0` (see [move/README.md](../move/README.md)).
 
-Earlier testnet publishes, `0x724394b9…` (spec v0.4) and `0xbdba4326…` (v0.5, before `members-ou`), are retired. Their threads stay with them, and their keys don't open under the current package.
+Earlier testnet publishes, `0x724394b9…` (spec v0.4), `0xbdba4326…` (v0.5, before `members-ou`) and `0x31d94dea…` (`@voidwire/msg-c8-live-v0`, before `ou-stake` and the versioned Thread body, retired 2026-12-20), are retired. Their threads stay with them, and their keys don't open under the current package.
 
 ## Package versions (6.3)
 

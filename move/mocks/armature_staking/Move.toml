@@ -11,10 +11,8 @@
 #
 # - On localnet it is published as is (scripts/publish-localnet.sh), before the
 #   Armature mock. Its `mock_*` functions move stake without coins.
-# - On testnet, Published.toml points it at the real package. That is still
-#   v1, which has no bound delegates: an `ou-stake` publish has to wait until
-#   Armature upgrades `armature_staking` with PR 236, and Published.toml then
-#   takes that version's `published-at`.
+# - On testnet, Published.toml points it at the real package: v2, the
+#   upgrade of `armature_staking` with bound delegates (PR 236).
 [package]
 name = "armature_staking"
 edition = "2024"

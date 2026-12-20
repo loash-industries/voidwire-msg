@@ -891,6 +891,15 @@ fun anyone_migrates() {
     t.set_version_for_testing(0);
     t.migrate();
     assert_eq!(t.version(), voidwire_msg::version::current());
+    // The gate is in the body. Migrating it keeps the body and its layout.
+    assert_eq!(t.body_version(), 1);
+    assert_eq!(t.admins(), vector[ALICE]);
+    assert_eq!(t.member_count(), 2);
+    assert_eq!(t.key_count(), 1);
+    // Mutations pass the gate again.
+    scenario.next_tx(BOB);
+    t.rotate_key(1, ct(id, 1), &clock, scenario.ctx());
+    assert_eq!(t.key_count(), 2);
     finish(t, clock, scenario);
 }
 
@@ -901,6 +910,63 @@ fun migrate_rejects_current() {
     scenario.next_tx(ALICE);
     let mut t = take(&scenario, id);
     t.migrate();
+    abort
+}
+
+// === Body (ADR 0003) ===
+
+/// Pins the object layout the Rust and TypeScript readers decode (spec 6.1):
+/// a 72-byte shell, the thread's ID, the `Versioned`'s ID, then the body
+/// version as a little-endian u64.
+#[test]
+fun a_thread_is_a_72_byte_shell() {
+    let (mut scenario, clock) = setup();
+    let id = create_dm(&mut scenario, &clock);
+    scenario.next_tx(BOB);
+    let t = take(&scenario, id);
+    let bytes = bcs::to_bytes(&t);
+    assert_eq!(bytes.length(), 72);
+    let mut expected = object::id(&t).to_bytes();
+    expected.append(t.body_id_for_testing().to_bytes());
+    expected.append(bcs::to_bytes(&1u64));
+    assert_eq!(bytes, expected);
+    ts::return_shared(t);
+    destroy(clock);
+    scenario.end();
+}
+
+#[test]
+fun every_scope_starts_at_body_version_one() {
+    let (mut scenario, clock) = setup();
+    let board = ou::mock_new(vector[BOB], false, scenario.ctx());
+    let members = create_dm(&mut scenario, &clock);
+    scenario.next_tx(BOB);
+    let ou_thread = create_ou_thread(&mut scenario, &clock, &board);
+    scenario.next_tx(CAROL);
+    let e = epochs1(&mut scenario, &board);
+    let members_ou = create_mou(&mut scenario, &clock, vector[CAROL], vector[CAROL], e);
+
+    scenario.next_tx(DAVE);
+    vector[members, ou_thread, members_ou].do!(|id| {
+        let t = take(&scenario, id);
+        assert_eq!(t.body_version(), 1);
+        assert_eq!(t.version(), voidwire_msg::version::current());
+        ts::return_shared(t);
+    });
+    destroy(board);
+    destroy(clock);
+    scenario.end();
+}
+
+#[test, expected_failure(abort_code = voidwire_msg::thread::EUnknownBody)]
+fun seal_refuses_an_unknown_body_version() {
+    let (mut scenario, clock) = setup();
+    let id = create_dm(&mut scenario, &clock);
+    scenario.next_tx(BOB);
+    let mut t = take(&scenario, id);
+    t.set_body_version_for_testing(2);
+    assert_eq!(t.body_version(), 2);
+    t.seal_approve_for_testing(thread::key_id(id, 0), scenario.ctx());
     abort
 }
 

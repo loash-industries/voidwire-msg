@@ -1,4 +1,4 @@
-# MVR: @voidwire/msg-c8-live-v0 on testnet (the lineage in Published.toml,
+# MVR: @voidwire/msg-c8-live-v1 on testnet (the lineage in Published.toml,
 # linked against Armature's c8-live package), @voidwire/msg-v0 on mainnet.
 # See README.md.
 [package]
