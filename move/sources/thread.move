@@ -1,6 +1,11 @@
 /// Threads (spec 6.1): membership, key history, home gateway history and the
 /// Seal access policy.
 ///
+/// A `Thread` is a thin shell around a versioned body (ADR 0003): its own UID,
+/// and a `Versioned` holding the fields, `ThreadV1` at body version 1, so a
+/// later package version can change the layout and move a thread to it in
+/// `migrate`. The scopes' dynamic fields named below stay on the shell's UID.
+///
 /// A thread's ID is a derived object of the shared `ThreadRegistry`, keyed by
 /// `(creator, nonce)`, so a client knows it before the transaction. It
 /// Seal-encrypts key version 0 to `thread_id ‖ u32_le(0)`, and `create` or
@@ -45,6 +50,7 @@ use sui::event;
 use sui::table::{Self, Table};
 use sui::vec_map::{Self, VecMap};
 use sui::vec_set::{Self, VecSet};
+use sui::versioned::{Self, Versioned};
 
 // === Errors ===
 
@@ -115,8 +121,14 @@ const EBelowProposerWeight: u64 = 32;
 /// The sender has rotated this thread at this Sui epoch and threshold, or the
 /// members through their delegate have done so 8 times.
 const ERotationLimit: u64 = 33;
+/// The thread's body is at a body version this package can't read.
+const EUnknownBody: u64 = 34;
 
 // === Constants ===
+
+/// The body version of `ThreadV1` (ADR 0003), and its dynamic field name, a
+/// `u64`, on the `Versioned`'s own UID.
+const BODY_V1: u64 = 1;
 
 const SCOPE_MEMBERS: vector<u8> = b"members";
 const SCOPE_MEMBERS_OU: vector<u8> = b"members-ou";
@@ -166,7 +178,7 @@ public struct ScopedThreadKey has copy, drop, store {
     name: String,
 }
 
-/// `Thread.scope_data` of an "ou-stake" thread, in BCS.
+/// `ThreadV1.scope_data` of an "ou-stake" thread, in BCS.
 public struct OuStakeScope has copy, drop, store {
     /// The stake-voting OU.
     ou: ID,
@@ -174,8 +186,16 @@ public struct OuStakeScope has copy, drop, store {
     min_power: u64,
 }
 
+/// A thread: a shell around its body (ADR 0003). The dynamic fields
+/// "thread.ous", "thread.key-ou-epochs" and "thread.rotations" are on `id`.
 public struct Thread has key {
     id: UID,
+    /// The body, `ThreadV1` at body version 1 (ADR 0003).
+    inner: Versioned,
+}
+
+/// A thread's fields at body version 1.
+public struct ThreadV1 has store {
     /// Package version gate (6.3).
     version: u64,
     creator: address,
@@ -339,7 +359,7 @@ public struct KeyRotated has copy, drop {
 
 public struct GatewayChanged has copy, drop {
     thread_id: ID,
-    /// The new term, an index into `Thread.gateways`.
+    /// The new term, an index into `ThreadV1.gateways`.
     term: u32,
     gateway: ID,
     previous: ID,
@@ -395,7 +415,7 @@ public fun derive_scoped_thread_id(
     derived_object::derive_address(object::id(registry), key).to_id()
 }
 
-/// `Thread.scope_data` of OU `ou`'s "ou-stake" threads at `min_power`: BCS
+/// `ThreadV1.scope_data` of OU `ou`'s "ou-stake" threads at `min_power`: BCS
 /// of `OuStakeScope`, the OU's 32 bytes then `u64_le(min_power)`.
 public fun ou_stake_scope_data(ou: ID, min_power: u64): vector<u8> {
     bcs::to_bytes(&OuStakeScope { ou, min_power })
@@ -446,12 +466,12 @@ public fun create(
         added: members,
         removed: vector[],
         by: creator,
-        member_count: thread.member_count,
+        member_count: thread.member_count(),
         rotation_due,
         at_ms: now,
     });
     thread.append_key(0, encrypted_key, option::none(), now, creator, ctx);
-    thread.rotation_due = rotation_due;
+    thread.body_mut().rotation_due = rotation_due;
     share(thread)
 }
 
@@ -539,7 +559,7 @@ public fun add_members(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_member_list();
     let sender = ctx.sender();
     assert!(thread.is_admin(sender), ENotAdmin);
@@ -552,8 +572,8 @@ public fun add_members(
         added,
         removed: vector[],
         by: sender,
-        member_count: thread.member_count,
-        rotation_due: thread.rotation_due,
+        member_count: thread.member_count(),
+        rotation_due: thread.rotation_due(),
         at_ms: now,
     });
 }
@@ -570,7 +590,7 @@ public fun remove_members(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_scope(SCOPE_MEMBERS);
     let sender = ctx.sender();
     assert!(thread.is_admin(sender), ENotAdmin);
@@ -583,7 +603,7 @@ public fun remove_members(
 /// and set `rotation_due`, since the caller can't supply the next key. Aborts
 /// if the caller is the last admin while other members remain.
 public fun leave(thread: &mut Thread, clock: &Clock, ctx: &TxContext) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_member_list();
     let sender = ctx.sender();
     assert!(thread.is_member(sender), ENotMember);
@@ -591,19 +611,20 @@ public fun leave(thread: &mut Thread, clock: &Clock, ctx: &TxContext) {
     // A "members" thread's last admin may leave only as its last member. A
     // "members-ou" thread always has an OU's board using it, so its last admin
     // can't leave: they add another admin first.
-    let last_admin = was_admin && thread.admins.length() == 1;
-    let may_empty = thread.member_count == 1 && *thread.scope.as_bytes() == SCOPE_MEMBERS;
+    let body = thread.body();
+    let last_admin = was_admin && body.admins.length() == 1;
+    let may_empty = body.member_count == 1 && *body.scope.as_bytes() == SCOPE_MEMBERS;
     assert!(!last_admin || may_empty, ELastAdmin);
     let now = clock.timestamp_ms();
     thread.close_period(sender, now);
-    thread.rotation_due = true;
+    thread.body_mut().rotation_due = true;
     let thread_id = object::id(thread);
     event::emit(MembersChanged {
         thread_id,
         added: vector[],
         removed: vector[sender],
         by: sender,
-        member_count: thread.member_count,
+        member_count: thread.member_count(),
         rotation_due: true,
         at_ms: now,
     });
@@ -627,15 +648,16 @@ public fun add_admins(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_member_list();
     let sender = ctx.sender();
     assert!(thread.is_admin(sender), ENotAdmin);
     let mut added = vector[];
     dedup(addresses).do!(|a| {
         assert!(thread.is_member(a), ENotMember);
-        if (!thread.admins.contains(&a)) {
-            thread.admins.insert(a);
+        let admins = &mut thread.body_mut().admins;
+        if (!admins.contains(&a)) {
+            admins.insert(a);
             added.push_back(a);
         };
     });
@@ -657,16 +679,17 @@ public fun remove_admins(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_member_list();
     let sender = ctx.sender();
     assert!(thread.is_admin(sender), ENotAdmin);
     let addresses = dedup(addresses);
+    let admins = &mut thread.body_mut().admins;
     addresses.do_ref!(|a| {
-        assert!(thread.admins.contains(a), ENotAnAdmin);
-        thread.admins.remove(a);
+        assert!(admins.contains(a), ENotAnAdmin);
+        admins.remove(a);
     });
-    assert!(!thread.admins.is_empty(), ELastAdmin);
+    assert!(!admins.is_empty(), ELastAdmin);
     if (addresses.is_empty()) return;
     event::emit(AdminsChanged {
         thread_id: object::id(thread),
@@ -689,7 +712,7 @@ public fun rotate_key(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_scope(SCOPE_MEMBERS);
     let sender = ctx.sender();
     assert!(thread.is_member(sender), ENotMember);
@@ -713,7 +736,7 @@ public fun rotate_key_ou(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_ou(ou);
     let sender = ctx.sender();
     assert!(ou.is_governance_member(sender), ENotGovernanceMember);
@@ -796,7 +819,7 @@ public fun create_members_ou(
         added: members,
         removed: vector[],
         by: creator,
-        member_count: thread.member_count,
+        member_count: thread.member_count(),
         rotation_due,
         at_ms: now,
     });
@@ -817,7 +840,7 @@ public fun create_members_ou(
     });
     thread.append_key(0, encrypted_key, option::none(), now, creator, ctx);
     thread.record_key_ou_epochs(0, &epochs);
-    thread.rotation_due = rotation_due;
+    thread.body_mut().rotation_due = rotation_due;
     share(thread)
 }
 
@@ -825,7 +848,7 @@ public fun create_members_ou(
 /// before, and record their epochs for the current key version. OUs already
 /// attached are skipped. Doesn't rotate, since new members read history.
 public fun add_ous(thread: &mut Thread, epochs: OuEpochs, clock: &Clock, ctx: &TxContext) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_scope(SCOPE_MEMBERS_OU);
     let sender = ctx.sender();
     assert!(thread.is_admin(sender), ENotAdmin);
@@ -844,10 +867,10 @@ public fun add_ous(thread: &mut Thread, epochs: OuEpochs, clock: &Clock, ctx: &T
         added,
         removed: vector[],
         by: sender,
-        rotation_due: thread.rotation_due,
+        rotation_due: thread.rotation_due(),
         at_ms: now,
     });
-    let current = thread.key_count - 1;
+    let current = thread.key_count() - 1;
     thread.merge_key_ou_epochs(current, added, added_epochs);
 }
 
@@ -863,7 +886,7 @@ public fun remove_ous(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_scope(SCOPE_MEMBERS_OU);
     let sender = ctx.sender();
     assert!(thread.is_admin(sender), ENotAdmin);
@@ -898,7 +921,7 @@ public fun rotate_key_members_ou(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_scope(SCOPE_MEMBERS_OU);
     let sender = ctx.sender();
     assert!(epochs.sender == sender, EWrongSender);
@@ -919,7 +942,7 @@ public fun remove_members_members_ou(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_scope(SCOPE_MEMBERS_OU);
     let sender = ctx.sender();
     assert!(thread.is_admin(sender), ENotAdmin);
@@ -1030,7 +1053,7 @@ public fun rotate_key_ou_stake(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     let threshold = thread.assert_stake_member(&member);
     let epoch = ctx.epoch();
     thread.note_rotation(member.sender, member.delegate, epoch, threshold);
@@ -1059,7 +1082,7 @@ public fun set_gateway_ou_stake<T>(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     let threshold = thread.assert_stake_member(&member);
     member.assert_mover(total, threshold, ctx);
     thread.push_term(next, clock.timestamp_ms(), member.sender);
@@ -1069,7 +1092,7 @@ public fun set_gateway_ou_stake<T>(
 
 /// Admin, members scope. Start a new term at `next` (5.12).
 public fun set_gateway(thread: &mut Thread, next: ID, clock: &Clock, ctx: &TxContext) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_member_list();
     assert!(thread.is_admin(ctx.sender()), ENotAdmin);
     thread.push_term(next, clock.timestamp_ms(), ctx.sender());
@@ -1083,7 +1106,7 @@ public fun set_gateway_ou(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    version::assert_current(thread.version);
+    version::assert_current(thread.version());
     thread.assert_ou(ou);
     assert!(ou.is_governance_member(ctx.sender()), ENotGovernanceMember);
     thread.push_term(next, clock.timestamp_ms(), ctx.sender());
@@ -1093,8 +1116,9 @@ public fun set_gateway_ou(
 
 /// Anyone. Bring a thread to this package version after an upgrade.
 public fun migrate(thread: &mut Thread) {
-    version::assert_upgrade(thread.version);
-    thread.version = version::current();
+    let body = thread.body_mut();
+    version::assert_upgrade(body.version);
+    body.version = version::current();
 }
 
 /// Anyone. Bring the registry to this package version after an upgrade, which
@@ -1117,8 +1141,9 @@ entry fun seal_approve(id: vector<u8>, thread: &Thread, ctx: &TxContext) {
 /// Seal policy, OU scope. Same, with membership from
 /// `ou::is_governance_member`.
 entry fun seal_approve_ou(id: vector<u8>, thread: &Thread, ou: &OU, ctx: &TxContext) {
-    assert!(*thread.scope.as_bytes() == SCOPE_OU, ENoAccess);
-    assert!(thread.scope_data == object::id(ou).to_bytes(), ENoAccess);
+    let body = thread.body();
+    assert!(*body.scope.as_bytes() == SCOPE_OU, ENoAccess);
+    assert!(body.scope_data == object::id(ou).to_bytes(), ENoAccess);
     assert!(ou.is_governance_member(ctx.sender()), ENoAccess);
     assert!(thread.is_key_id(&id), ENoAccess);
 }
@@ -1126,7 +1151,7 @@ entry fun seal_approve_ou(id: vector<u8>, thread: &Thread, ou: &OU, ctx: &TxCont
 /// Seal policy, "members-ou" scope, for someone on an attached OU's board.
 /// Members by address use `seal_approve`.
 entry fun seal_approve_members_ou(id: vector<u8>, thread: &Thread, ou: &OU, ctx: &TxContext) {
-    assert!(*thread.scope.as_bytes() == SCOPE_MEMBERS_OU, ENoAccess);
+    assert!(*thread.body().scope.as_bytes() == SCOPE_MEMBERS_OU, ENoAccess);
     assert!(thread.is_ou_attached(object::id(ou)), ENoAccess);
     assert!(ou.is_governance_member(ctx.sender()), ENoAccess);
     assert!(thread.is_key_id(&id), ENoAccess);
@@ -1173,59 +1198,67 @@ public fun key_id(thread_id: ID, key_version: u32): vector<u8> {
 
 /// True if `addr` has an open period: a current member.
 public fun is_member(thread: &Thread, addr: address): bool {
-    if (!thread.members.contains(addr)) return false;
-    let periods = &thread.members[addr].periods;
+    let members = &thread.body().members;
+    if (!members.contains(addr)) return false;
+    let periods = &members[addr].periods;
     periods[periods.length() - 1].removed_at_ms.is_none()
 }
 
 /// True if `addr` was a member at `at_ms`: some period has
 /// `added_at_ms <= at_ms` and no `removed_at_ms`, or one after `at_ms`.
 public fun was_member_at(thread: &Thread, addr: address, at_ms: u64): bool {
-    if (!thread.members.contains(addr)) return false;
-    thread.members[addr].periods.any!(|p| {
+    let members = &thread.body().members;
+    if (!members.contains(addr)) return false;
+    members[addr].periods.any!(|p| {
         p.added_at_ms <= at_ms && p.removed_at_ms.map_ref!(|r| at_ms < *r).destroy_or!(true)
     })
 }
 
 /// Every membership period of `addr`, oldest first. Empty if never a member.
 public fun member_periods(thread: &Thread, addr: address): vector<MemberPeriod> {
-    if (!thread.members.contains(addr)) return vector[];
-    thread.members[addr].periods
+    let members = &thread.body().members;
+    if (!members.contains(addr)) return vector[];
+    members[addr].periods
 }
 
 /// Who added `addr` most recently. Aborts if never a member.
 public fun member_added_by(thread: &Thread, addr: address): address {
-    thread.members[addr].added_by
+    thread.body().members[addr].added_by
 }
 
 public fun period_added_at_ms(period: &MemberPeriod): u64 { period.added_at_ms }
 
 public fun period_removed_at_ms(period: &MemberPeriod): Option<u64> { period.removed_at_ms }
 
-public fun is_admin(thread: &Thread, addr: address): bool { thread.admins.contains(&addr) }
+public fun is_admin(thread: &Thread, addr: address): bool { thread.body().admins.contains(&addr) }
 
-public fun member_count(thread: &Thread): u64 { thread.member_count }
+public fun member_count(thread: &Thread): u64 { thread.body().member_count }
 
-public fun admins(thread: &Thread): vector<address> { *thread.admins.keys() }
+public fun admins(thread: &Thread): vector<address> { *thread.body().admins.keys() }
 
-public fun scope(thread: &Thread): String { thread.scope }
+public fun scope(thread: &Thread): String { thread.body().scope }
 
-public fun scope_data(thread: &Thread): vector<u8> { thread.scope_data }
+public fun scope_data(thread: &Thread): vector<u8> { thread.body().scope_data }
 
-public fun creator(thread: &Thread): address { thread.creator }
+public fun creator(thread: &Thread): address { thread.body().creator }
 
-public fun created_at_ms(thread: &Thread): u64 { thread.created_at_ms }
+public fun created_at_ms(thread: &Thread): u64 { thread.body().created_at_ms }
 
-public fun version(thread: &Thread): u64 { thread.version }
+/// The package version gate (6.3), which `migrate` brings to this package's.
+public fun version(thread: &Thread): u64 { thread.body().version }
+
+/// The body's layout version (ADR 0003): 1 for `ThreadV1`. Separate from
+/// `version`, which gates rules, not layout.
+public fun body_version(thread: &Thread): u64 { thread.inner.version() }
 
 /// Number of key versions, which is also the next version.
-public fun key_count(thread: &Thread): u32 { thread.key_count }
+public fun key_count(thread: &Thread): u32 { thread.body().key_count }
 
-public fun rotation_due(thread: &Thread): bool { thread.rotation_due }
+public fun rotation_due(thread: &Thread): bool { thread.body().rotation_due }
 
 /// `(encrypted_key, created_at_ms, created_by, ou_epoch)` of a key version.
 public fun key(thread: &Thread, key_version: u32): (vector<u8>, u64, address, Option<u64>) {
-    let k = &thread.keys[key_version];
+    let k = &thread.body().keys[key_version];
     (k.encrypted_key, k.created_at_ms, k.created_by, k.ou_epoch)
 }
 
@@ -1266,7 +1299,7 @@ public fun key_ou_epochs(thread: &Thread, key_version: u32): (vector<ID>, vector
 /// `(sui_epoch, min_power)` of a key version: the Sui epoch it was created
 /// in, and on an "ou-stake" thread the thread's threshold then.
 public fun key_stamp(thread: &Thread, key_version: u32): (u64, Option<u64>) {
-    let k = &thread.keys[key_version];
+    let k = &thread.body().keys[key_version];
     (k.sui_epoch, k.min_power)
 }
 
@@ -1274,7 +1307,7 @@ public fun key_stamp(thread: &Thread, key_version: u32): (u64, Option<u64>) {
 /// another scope.
 public fun ou_stake_scope(thread: &Thread): (ID, u64) {
     thread.assert_scope(SCOPE_OU_STAKE);
-    let mut data = bcs::new(thread.scope_data);
+    let mut data = bcs::new(thread.body().scope_data);
     let ou = data.peel_address().to_id();
     (ou, data.peel_u64())
 }
@@ -1308,14 +1341,17 @@ public fun stake_member_is_account(member: &StakeMember): bool { member.account 
 public fun stake_member_weight(member: &StakeMember): u64 { member.weight }
 
 /// The current term, the index of the home gateway in the history.
-public fun term(thread: &Thread): u32 { (thread.gateways.length() - 1) as u32 }
+public fun term(thread: &Thread): u32 { (thread.body().gateways.length() - 1) as u32 }
 
 /// The home gateway.
-public fun home_gateway(thread: &Thread): ID { thread.gateways[thread.gateways.length() - 1].gateway }
+public fun home_gateway(thread: &Thread): ID {
+    let gateways = &thread.body().gateways;
+    gateways[gateways.length() - 1].gateway
+}
 
 /// `(gateway, started_at_ms)` for a term.
 public fun gateway_at(thread: &Thread, term: u32): (ID, u64) {
-    let t = &thread.gateways[term as u64];
+    let t = &thread.body().gateways[term as u64];
     (t.gateway, t.started_at_ms)
 }
 
@@ -1337,8 +1373,8 @@ fun new_thread<K: copy + drop + store>(
     version::assert_current(registry.version);
     let creator = ctx.sender();
     let now = clock.timestamp_ms();
-    let thread = Thread {
-        id: derived_object::claim(&mut registry.id, key),
+    let id = derived_object::claim(&mut registry.id, key);
+    let body = ThreadV1 {
         version: version::current(),
         creator,
         scope,
@@ -1352,16 +1388,37 @@ fun new_thread<K: copy + drop + store>(
         gateways: vector[GatewayTerm { gateway, started_at_ms: now }],
         created_at_ms: now,
     };
+    let thread = Thread { id, inner: versioned::create(BODY_V1, body, ctx) };
     event::emit(ThreadCreated {
         thread_id: object::id(&thread),
         creator,
-        scope: thread.scope,
-        scope_data: thread.scope_data,
+        scope,
+        scope_data,
         admins,
         gateway,
         created_at_ms: now,
     });
     thread
+}
+
+/// The thread's body, for reading.
+///
+/// Only body version 1 exists. A package version that adds a body version
+/// adds a branch here on `thread.inner.version()`. Read-only functions, every
+/// `seal_approve*` included, keep reading every body version ever published,
+/// since they can't migrate a thread and keys stay readable while threads
+/// migrate (ADR 0003, point 1; spec 6.3).
+fun body(thread: &Thread): &ThreadV1 {
+    assert!(thread.inner.version() == BODY_V1, EUnknownBody);
+    thread.inner.load_value<ThreadV1>()
+}
+
+/// The thread's body, for changing. Holding it borrows the whole `Thread`,
+/// so a caller that also needs `thread.id`, for the ID or a dynamic field,
+/// uses it before or after.
+fun body_mut(thread: &mut Thread): &mut ThreadV1 {
+    assert!(thread.inner.version() == BODY_V1, EUnknownBody);
+    thread.inner.load_value_mut<ThreadV1>()
 }
 
 fun share(thread: Thread): ID {
@@ -1390,7 +1447,7 @@ fun close_members(thread: &mut Thread, addresses: vector<address>, sender: addre
         added: vector[],
         removed: addresses,
         by: sender,
-        member_count: thread.member_count,
+        member_count: thread.member_count(),
         rotation_due: false,
         at_ms: now,
     });
@@ -1407,7 +1464,7 @@ fun close_members(thread: &mut Thread, addresses: vector<address>, sender: addre
 
 /// True for the scopes with a member list: "members" and "members-ou".
 fun has_member_list(thread: &Thread): bool {
-    let scope = *thread.scope.as_bytes();
+    let scope = *thread.body().scope.as_bytes();
     scope == SCOPE_MEMBERS || scope == SCOPE_MEMBERS_OU
 }
 
@@ -1495,16 +1552,17 @@ fun merge_key_ou_epochs(
 /// Open a period for `addr` unless they're a current member. Returns whether
 /// one was opened.
 fun open_period(thread: &mut Thread, addr: address, now: u64, by: address): bool {
+    if (thread.is_member(addr)) return false;
     let period = MemberPeriod { added_at_ms: now, removed_at_ms: option::none() };
-    if (!thread.members.contains(addr)) {
-        thread.members.add(addr, MemberInfo { periods: vector[period], added_by: by });
+    let body = thread.body_mut();
+    if (!body.members.contains(addr)) {
+        body.members.add(addr, MemberInfo { periods: vector[period], added_by: by });
     } else {
-        if (thread.is_member(addr)) return false;
-        let info = &mut thread.members[addr];
+        let info = &mut body.members[addr];
         info.periods.push_back(period);
         info.added_by = by;
     };
-    thread.member_count = thread.member_count + 1;
+    body.member_count = body.member_count + 1;
     true
 }
 
@@ -1512,12 +1570,13 @@ fun open_period(thread: &mut Thread, addr: address, now: u64, by: address): bool
 /// Returns whether they were an admin.
 fun close_period(thread: &mut Thread, addr: address, now: u64): bool {
     assert!(thread.is_member(addr), ENotMember);
-    let periods = &mut thread.members[addr].periods;
+    let body = thread.body_mut();
+    let periods = &mut body.members[addr].periods;
     let last = periods.length() - 1;
     periods[last].removed_at_ms = option::some(now);
-    thread.member_count = thread.member_count - 1;
-    if (thread.admins.contains(&addr)) {
-        thread.admins.remove(&addr);
+    body.member_count = body.member_count - 1;
+    if (body.admins.contains(&addr)) {
+        body.admins.remove(&addr);
         true
     } else false
 }
@@ -1546,18 +1605,20 @@ fun push_key(
     by: address,
     sui_epoch: u64,
 ) {
-    assert!(key_version == thread.key_count, EWrongKeyVersion);
-    assert!(is_seal_ciphertext_for(object::id(thread), key_version, &encrypted_key), EBadKeyCiphertext);
-    thread
+    let thread_id = object::id(thread);
+    let body = thread.body_mut();
+    assert!(key_version == body.key_count, EWrongKeyVersion);
+    assert!(is_seal_ciphertext_for(thread_id, key_version, &encrypted_key), EBadKeyCiphertext);
+    body
         .keys
         .add(
             key_version,
             KeyVersion { encrypted_key, created_at_ms: now, created_by: by, ou_epoch, sui_epoch, min_power },
         );
-    thread.key_count = key_version + 1;
-    thread.rotation_due = false;
+    body.key_count = key_version + 1;
+    body.rotation_due = false;
     event::emit(KeyRotated {
-        thread_id: object::id(thread),
+        thread_id,
         key_version,
         ou_epoch,
         by,
@@ -1595,7 +1656,7 @@ fun is_seal_ciphertext_for(thread_id: ID, key_version: u32, ciphertext: &vector<
 fun push_term(thread: &mut Thread, next: ID, now: u64, by: address) {
     let previous = thread.home_gateway();
     assert!(previous != next, ESameGateway);
-    thread.gateways.push_back(GatewayTerm { gateway: next, started_at_ms: now });
+    thread.body_mut().gateways.push_back(GatewayTerm { gateway: next, started_at_ms: now });
     event::emit(GatewayChanged {
         thread_id: object::id(thread),
         term: thread.term(),
@@ -1607,12 +1668,12 @@ fun push_term(thread: &mut Thread, next: ID, now: u64, by: address) {
 }
 
 fun assert_scope(thread: &Thread, scope: vector<u8>) {
-    assert!(*thread.scope.as_bytes() == scope, EWrongScope);
+    assert!(*thread.body().scope.as_bytes() == scope, EWrongScope);
 }
 
 fun assert_ou(thread: &Thread, ou: &OU) {
     thread.assert_scope(SCOPE_OU);
-    assert!(thread.scope_data == object::id(ou).to_bytes(), EWrongOU);
+    assert!(thread.body().scope_data == object::id(ou).to_bytes(), EWrongOU);
 }
 
 /// The checks every route shares (ADR 0001 checks 2 and 3), and the
@@ -1665,7 +1726,7 @@ fun assert_stake_member(thread: &Thread, member: &StakeMember): u64 {
 /// "ou-stake" thread of this OU, the weight reaches its threshold and `id`
 /// names a key version.
 fun approve_stake_member(thread: &Thread, id: &vector<u8>, member: &StakeMember) {
-    assert!(*thread.scope.as_bytes() == SCOPE_OU_STAKE, ENoAccess);
+    assert!(*thread.body().scope.as_bytes() == SCOPE_OU_STAKE, ENoAccess);
     let (ou, min_power) = thread.ou_stake_scope();
     assert!(ou == member.ou, ENoAccess);
     assert!(member.weight >= member.threshold(min_power), ENoAccess);
@@ -1757,7 +1818,7 @@ fun is_key_id(thread: &Thread, id: &vector<u8>): bool {
         | ((id[33] as u32) << 8)
         | ((id[34] as u32) << 16)
         | ((id[35] as u32) << 24);
-    v < thread.key_count
+    v < thread.key_count()
 }
 
 // === Test helpers ===
@@ -1771,7 +1832,19 @@ public fun set_registry_version_for_testing(registry: &mut ThreadRegistry, v: u6
 }
 
 #[test_only]
-public fun set_version_for_testing(thread: &mut Thread, v: u64) { thread.version = v; }
+public fun set_version_for_testing(thread: &mut Thread, v: u64) { thread.body_mut().version = v; }
+
+/// Move the body, unchanged, to body version `v`, above 1: one this package
+/// can't read.
+#[test_only]
+/// The `Versioned`'s ID, which parents the body.
+public fun body_id_for_testing(thread: &Thread): ID { object::id(&thread.inner) }
+
+#[test_only]
+public fun set_body_version_for_testing(thread: &mut Thread, v: u64) {
+    let (body, cap) = thread.inner.remove_value_for_upgrade<ThreadV1>();
+    thread.inner.upgrade(v, body, cap);
+}
 
 /// A stand-in Seal ciphertext: the real header for this package and
 /// identity, then `body`.

@@ -296,6 +296,7 @@ fun create_at_the_derived_id_with_no_admins() {
     let (mut sc, clock, w) = setup();
     let id = create_social(&mut sc, &clock, &w);
     let t = take(&mut sc, id);
+    assert_eq!(t.body_version(), 1);
     assert_eq!(t.scope(), b"ou-stake".to_string());
     let (ou, min_power) = t.ou_stake_scope();
     assert_eq!(ou, w.ou);
@@ -860,6 +861,7 @@ fun a_board_member_creates_a_named_ou_thread() {
     ts::return_shared(reg);
     sc.next_tx(CAROL);
     let t = sc.take_shared_by_id<Thread>(id);
+    assert_eq!(t.body_version(), 1);
     assert_eq!(t.scope(), b"ou".to_string());
     assert_eq!(t.scope_data(), w.voter.to_bytes());
     let (_, _, _, ou_epoch) = t.key(0);
