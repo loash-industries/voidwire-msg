@@ -833,6 +833,10 @@ public struct ThreadKey has copy, drop, store {
 
 public struct Thread has key {
     id: UID,                     // derived from the ThreadRegistry and a ThreadKey (5.4)
+    inner: Versioned,            // sui::versioned. The body: ThreadV1 at body version 1 (6.3)
+}
+
+public struct ThreadV1 has store {
     version: u64,                // package version gate (6.3)
     creator: address,
     scope: String,               // "members" or "ou"
@@ -869,6 +873,8 @@ public struct GatewayTerm has store, copy, drop {
     started_at_ms: u64,
 }
 ```
+
+A Thread is a shell around a versioned body (ADR 0003), so its fields can change after the freeze without a new package (6.3). A reader fetches the Thread, then the body: a dynamic field of `inner`'s UID, named by `inner.version` as a `u64`. Dynamic fields keyed by registry names, such as `thread.ous`, stay on the Thread's own UID, so a reader finds them from the thread's ID.
 
 | Function | Caller | Effect |
 |---|---|---|
@@ -1052,10 +1058,11 @@ The package starts upgradeable. We publish it, and its `UpgradeCap` is held by o
 
 - Upgrades use Sui's `compatible` policy. Public functions, structs and events keep their signatures. A move to `additive` or to an immutable package is our decision, announced like an upgrade.
 - An upgrade is announced at least 14 days ahead with its changelog, except for security fixes.
-- `Thread`, `GatewayCap` and `ThreadRegistry` have a `version` field. Mutating functions abort unless the object's version equals the package's current `VERSION`. After an upgrade, anyone can call `migrate` on a Thread, and the holder on a cap, to bump it. This stops callers using old package versions to get around new rules, as Armature does.
+- A Thread's body, `GatewayCap` and `ThreadRegistry` have a `version` field. Mutating functions abort unless the object's version equals the package's current `VERSION`. After an upgrade, anyone can call `migrate` on a Thread, and the holder on a cap, to bump it. This stops callers using old package versions to get around new rules, as Armature does.
 - That gate binds threads, which anyone can migrate. A cap is owned, so only its holder can migrate it, and a holder who doesn't can keep announcing through the old version. So `QuiltSealed` carries the `package_version` that announced it, and the registry lists the oldest version readers still accept.
-- Read-only checks, including `seal_approve`, don't check the version, so keys stay available while objects migrate.
+- Read-only checks, including `seal_approve`, don't check the version, so keys stay available while objects migrate. For the same reason they read every Thread body layout the package has published, so a thread nobody has migrated keeps working.
 - Struct and event layouts can't change in a compatible upgrade. New fields on an object go in dynamic fields keyed by registry names, for example `thread.retention`. The key's type is `std::string::String`, holding the name, so a reader finds the field from the name alone. A new event layout is a new event type, for example `QuiltSealedV2`, and indexers follow both.
+- A Thread's own fields can change anyway, because they're a versioned body (6.1, ADR 0003). A package version that changes them adds `ThreadV2`, and `migrate` moves a thread's body to it. The body version counts layouts and is separate from the `version` gate, which counts rules. Small additions still go in dynamic fields.
 - New names, such as a new thread scope, are added by making the new package version accept them. Old objects keep their values.
 
 Seal key identities are namespaced by the package. M0 has to confirm that upgrades keep the namespace stable, so that keys made under one package version stay available under the next.

@@ -2,7 +2,7 @@
 //! entries are dynamic fields of the table's UID, named by the key's BCS.
 
 use crate::graphql::Sui;
-use crate::objects::{is_thread_type, KeyVersion, MemberInfo, Thread};
+use crate::objects::{is_thread_type, KeyVersion, MemberInfo, Thread, ThreadObject};
 use crate::Error;
 use voidwire_msg_protocol::encoding::hex0x;
 use voidwire_msg_protocol::Address;
@@ -24,9 +24,33 @@ pub async fn read_thread(
             o.type_repr
         )));
     }
-    Thread::from_bcs(&o.contents)
-        .map(Some)
-        .map_err(|e| Error::Decode(format!("Thread {}: {e}", hex0x(id))))
+    decode_thread(sui, id, &o.contents).await.map(Some)
+}
+
+/// A `Thread` object's contents as a thread. For a versioned-body shell
+/// (ADR 0003) this reads the body, a dynamic field of the shell's
+/// `Versioned`.
+pub async fn decode_thread(sui: &Sui, id: &Address, contents: &[u8]) -> Result<Thread, Error> {
+    let obj = ThreadObject::from_bcs(contents)
+        .map_err(|e| Error::Decode(format!("Thread {}: {e}", hex0x(id))))?;
+    let shell = match obj {
+        ThreadObject::Thread(t) => return Ok(t),
+        ThreadObject::Shell(s) => s,
+    };
+    let Some(body) = sui
+        .dynamic_field(&shell.body, "u64", &shell.body_version.to_le_bytes())
+        .await?
+    else {
+        // The body is added in the transaction that makes the Thread, so a
+        // missing one means the node's index hasn't caught up.
+        return Err(Error::GraphQl(format!(
+            "Thread {} has no body at version {}; the indexer may be behind",
+            hex0x(id),
+            shell.body_version
+        )));
+    };
+    Thread::from_body(&shell, &body)
+        .map_err(|e| Error::Decode(format!("Thread {} body: {e}", hex0x(id))))
 }
 
 /// `keys[v]`, or `None` past the newest version.

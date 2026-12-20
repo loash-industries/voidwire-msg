@@ -161,8 +161,7 @@ impl ThreadCache {
         if !is_thread {
             return Ok(None);
         }
-        let thread = Thread::from_bcs(&o.contents)
-            .map_err(|e| Error::Decode(format!("Thread {}: {e}", hex0x(id))))?;
+        let thread = voidwire_msg_chain::threads::decode_thread(&self.sui, id, &o.contents).await?;
         let (term, home) = thread
             .home()
             .ok_or_else(|| Error::Decode(format!("Thread {} has no gateway", hex0x(id))))?;

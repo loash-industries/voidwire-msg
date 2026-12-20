@@ -114,7 +114,12 @@ export const ThreadAbort = {
 const Address = bcs.Address;
 const TableRef = (name: string) => bcs.struct(name, { id: Address, size: bcs.u64() });
 
-/** The Thread object's fields in Move declaration order (spec 6.1). */
+/**
+ * The Thread object's fields in Move declaration order (spec 6.1), for packages
+ * whose `Thread` holds its fields (v0.5). From the versioned-body publish
+ * (ADR 0003) the object is a `ThreadShellLayout` and the fields are in its
+ * body, `ThreadV1Layout`.
+ */
 export const ThreadLayout = bcs.struct('Thread', {
   id: Address,
   version: bcs.u64(),
@@ -130,6 +135,27 @@ export const ThreadLayout = bcs.struct('Thread', {
   gateways: bcs.vector(bcs.struct('GatewayTerm', { gateway: Address, started_at_ms: bcs.u64() })),
   created_at_ms: bcs.u64(),
 });
+/** A versioned-body Thread (ADR 0003): its ID and a `sui::versioned::Versioned`. Always 72 bytes. */
+export const ThreadShellLayout = bcs.struct('ThreadShell', {
+  id: Address,
+  inner: bcs.struct('Versioned', { id: Address, version: bcs.u64() }),
+});
+/** `ThreadV1`, a versioned-body Thread's body at body version 1: Thread's fields without `id`. */
+export const ThreadV1Layout = bcs.struct('ThreadV1', {
+  version: bcs.u64(),
+  creator: Address,
+  scope: bcs.string(),
+  scope_data: bcs.byteVector(),
+  admins: bcs.struct('VecSet', { contents: bcs.vector(Address) }),
+  members: TableRef('MembersTable'),
+  member_count: bcs.u64(),
+  keys: TableRef('KeysTable'),
+  key_count: bcs.u32(),
+  rotation_due: bcs.bool(),
+  gateways: bcs.vector(bcs.struct('GatewayTerm', { gateway: Address, started_at_ms: bcs.u64() })),
+  created_at_ms: bcs.u64(),
+});
+const THREAD_SHELL_BYTES = 72;
 export const MemberPeriodLayout = bcs.struct('MemberPeriod', { added_at_ms: bcs.u64(), removed_at_ms: bcs.option(bcs.u64()) });
 export const MemberInfoLayout = bcs.struct('MemberInfo', { periods: bcs.vector(MemberPeriodLayout), added_by: Address });
 /** A key version, from the "ou-stake" publish on (ADR 0001). */
@@ -559,6 +585,20 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     return { status: periods.some((p) => p.removedAtMs === undefined) ? 'member' : 'not-member', periods };
   }
 
+  /**
+   * A Thread object's fields. A versioned-body shell (ADR 0003) is exactly 72
+   * bytes, shorter than any whole Thread, and its fields are read from its
+   * body: a dynamic field of the shell's `Versioned`, named by the body version.
+   */
+  async function readThreadFields(id: string, content: Uint8Array) {
+    if (content.length !== THREAD_SHELL_BYTES) return ThreadLayout.parse(content);
+    const shell = ThreadShellLayout.parse(content);
+    const bodyVersion = BigInt(shell.inner.version);
+    if (bodyVersion !== 1n) throw new Error(`thread ${id} has body version ${bodyVersion}, which this SDK can't read`);
+    const r = await opts.client.getDynamicField({ parentId: normalizeId(shell.inner.id), name: { type: 'u64', bcs: bcs.u64().serialize(bodyVersion).toBytes() } });
+    return ThreadV1Layout.parse(r.dynamicField.value.bcs);
+  }
+
   const source: ThreadSource = {
     async getThread(threadId, o = {}) {
       const id = normalizeId(threadId);
@@ -567,7 +607,7 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
       const res = await opts.client.getObject({ objectId: id, include: { content: true } });
       if (!res.object?.content) throw new Error(`thread ${id} not found`);
       if (!isThreadType(res.object.type)) throw new Error(`${id} is a ${res.object.type ?? 'object of unknown type'}, not this package's ${threadType}`);
-      const t = ThreadLayout.parse(res.object.content);
+      const t = await readThreadFields(id, res.object.content);
       const info: ThreadInfo = {
         threadId: id,
         scope: t.scope,

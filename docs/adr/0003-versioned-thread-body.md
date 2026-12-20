@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted, 2026-12-20 |
 | Date | 2026-12-19 |
 | Changes | Spec 6.1 and 6.3 |
 | Split from | [ADR 0001](0001-ou-stake-scope.md), which first proposed it |
@@ -24,6 +24,13 @@ ADR 0001 proposed the answer below alongside the `ou-stake` scope. The scope doe
 This is separate from the existing `version` field, which gates rules, not layout (6.3). That field moves into the body.
 
 Dynamic fields remain for small additions.
+
+## Settled on accepting
+
+1. **The approve functions read every body version ever published.** The first option below. The package reads its bodies through one private function, which gains a branch for each new layout, and every read-only function, the `seal_approve` ones included, goes through it.
+2. **The body lives in `sui::versioned::Versioned`.** The scope's dynamic fields (`thread.ous`, `thread.key-ou-epochs`, `thread.rotations`) stay on the Thread's own UID, where readers find them from the thread's ID. A body on that same UID would make every function that touches the body and one of those fields borrow the UID twice, which Move refuses. A reader fetches the Thread, then the body, one after the other.
+
+The questions as they were put:
 
 ## To settle before accepting
 

@@ -34,17 +34,21 @@ pub struct Table {
 }
 bcs_struct!(Table { id, size });
 
-/// Which package layout a `Thread` was decoded from. Testnet runs the v0.4
-/// package until its v0.5 publish; localnet runs v0.5. Table entries are
+/// Which package layout a `Thread` was decoded from. Table entries are
 /// decoded with their thread's layout.
 ///
-/// The "ou-stake" publish (ADR 0001) adds fields to `KeyVersion` only, so
-/// its threads read as `V5`, and `KeyVersion::decode` tells the two key
-/// layouts apart by length.
+/// - `V4`, `V5`: the v0.4 and v0.5 packages, whose `Thread` holds its fields.
+///   A `V5` thread's key may also be in the v0.6 layout: builds of the
+///   "ou-stake" change (ADR 0001) before ADR 0003 added fields to
+///   `KeyVersion` only, and `KeyVersion::decode` tells the two apart.
+/// - `V6`: the versioned-body publish (ADR 0003, with ADR 0001). `Thread` is
+///   a shell around `sui::versioned::Versioned`, and its fields are in the
+///   body (`ThreadShell`, `Thread::from_body`). Keys are v0.6 only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
     V4,
     V5,
+    V6,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +83,7 @@ bcs_struct!(MemberInfoV4 {
 impl MemberInfo {
     pub fn decode(layout: Layout, bytes: &[u8]) -> bcs::Result<Self> {
         match layout {
-            Layout::V5 => Self::from_bcs(bytes),
+            Layout::V5 | Layout::V6 => Self::from_bcs(bytes),
             // v0.4 deleted removed members, so an entry is one open period.
             Layout::V4 => MemberInfoV4::from_bcs(bytes).map(|m| Self {
                 periods: vec![MemberPeriod {
@@ -172,6 +176,17 @@ impl KeyVersion {
     /// other.
     pub fn decode(layout: Layout, bytes: &[u8]) -> bcs::Result<Self> {
         Ok(match layout {
+            Layout::V6 => {
+                let k = KeyVersionV6::from_bcs(bytes)?;
+                Self {
+                    encrypted_key: k.encrypted_key,
+                    created_at_ms: k.created_at_ms,
+                    created_by: Some(k.created_by),
+                    ou_epoch: k.ou_epoch,
+                    sui_epoch: Some(k.sui_epoch),
+                    min_power: k.min_power,
+                }
+            }
             Layout::V5 => match KeyVersionV6::from_bcs(bytes) {
                 Ok(k) => Self {
                     encrypted_key: k.encrypted_key,
@@ -281,6 +296,76 @@ bcs_struct!(ThreadV5 {
     created_at_ms
 });
 
+/// `thread::Thread` from the versioned-body publish (ADR 0003): its ID and a
+/// `sui::versioned::Versioned { id, version }`, nothing else. The fields are
+/// in the body: a dynamic field of `body` (the Versioned's UID) named by
+/// `body_version` as a `u64`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadShell {
+    pub id: Address,
+    pub body: Address,
+    pub body_version: u64,
+}
+bcs_struct!(ThreadShell {
+    id,
+    body,
+    body_version
+});
+
+/// `thread::ThreadV1`, the body at body version 1: `Thread`'s v0.5 fields
+/// without `id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ThreadBodyV1 {
+    version: u64,
+    creator: Address,
+    scope: String,
+    scope_data: Vec<u8>,
+    admins: Vec<Address>,
+    members: Table,
+    member_count: u64,
+    keys: Table,
+    key_count: u32,
+    rotation_due: bool,
+    gateways: Vec<GatewayTerm>,
+    created_at_ms: u64,
+}
+bcs_struct!(ThreadBodyV1 {
+    version,
+    creator,
+    scope,
+    scope_data,
+    admins,
+    members,
+    member_count,
+    keys,
+    key_count,
+    rotation_due,
+    gateways,
+    created_at_ms
+});
+
+/// A `thread::Thread` object's contents: the whole thread (v0.4, v0.5), or a
+/// shell whose body is read next (`Thread::from_body`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThreadObject {
+    Thread(Thread),
+    Shell(ThreadShell),
+}
+
+impl ThreadObject {
+    /// Tries the layouts that hold their fields, then the shell. Each must
+    /// consume every byte. A shell is exactly 72 bytes, shorter than any
+    /// whole thread, so neither reads as the other.
+    pub fn from_bcs(bytes: &[u8]) -> bcs::Result<Self> {
+        match Thread::from_bcs(bytes) {
+            Ok(t) => Ok(Self::Thread(t)),
+            Err(e) => ThreadShell::from_bcs(bytes)
+                .map(Self::Shell)
+                .map_err(|_| e),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ThreadV4 {
     id: Address,
@@ -350,6 +435,33 @@ impl Thread {
                     layout: Layout::V4,
                 })
             }
+        }
+    }
+
+    /// The thread a shell and its body describe. A body version this build
+    /// doesn't know is an error: a newer package has migrated the thread.
+    pub fn from_body(shell: &ThreadShell, body: &[u8]) -> Result<Self, String> {
+        match shell.body_version {
+            1 => {
+                let t = ThreadBodyV1::from_bcs(body).map_err(|e| e.to_string())?;
+                Ok(Self {
+                    id: shell.id,
+                    version: t.version,
+                    creator: t.creator,
+                    scope: t.scope,
+                    scope_data: t.scope_data,
+                    admins: t.admins,
+                    members: t.members,
+                    member_count: t.member_count,
+                    keys: t.keys,
+                    key_count: t.key_count,
+                    rotation_due: t.rotation_due,
+                    gateways: t.gateways,
+                    created_at_ms: t.created_at_ms,
+                    layout: Layout::V6,
+                })
+            }
+            v => Err(format!("unknown body version {v}")),
         }
     }
 
@@ -541,6 +653,71 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_versioned_body_thread() {
+        let a = v4();
+        let shell = ThreadShell {
+            id: a.id,
+            body: [6; 32],
+            body_version: 1,
+        };
+        let bytes = shell.to_bcs();
+        assert_eq!(bytes.len(), 72);
+        // Neither whole layout reads a shell, and a whole thread isn't a shell.
+        assert!(Thread::from_bcs(&bytes).is_err());
+        assert_eq!(
+            ThreadObject::from_bcs(&bytes).unwrap(),
+            ThreadObject::Shell(shell.clone())
+        );
+        assert!(matches!(
+            ThreadObject::from_bcs(&a.to_bcs()).unwrap(),
+            ThreadObject::Thread(t) if t.layout == Layout::V4
+        ));
+        assert!(ThreadObject::from_bcs(&[0; 71]).is_err());
+
+        let body = ThreadBodyV1 {
+            version: 1,
+            creator: a.creator,
+            scope: "ou-stake".into(),
+            scope_data: vec![7; 40],
+            admins: vec![],
+            members: Table {
+                id: [3; 32],
+                size: 0,
+            },
+            member_count: 0,
+            keys: Table {
+                id: [4; 32],
+                size: 2,
+            },
+            key_count: 2,
+            rotation_due: false,
+            gateways: a.gateways.clone(),
+            created_at_ms: 10,
+        };
+        let t = Thread::from_body(&shell, &body.to_bcs()).unwrap();
+        assert_eq!(
+            (
+                t.id,
+                t.layout,
+                t.scope.as_str(),
+                t.key_count,
+                t.latest_key_version()
+            ),
+            (a.id, Layout::V6, "ou-stake", 2, Some(1))
+        );
+        assert_eq!(t.home(), Some((0, [5; 32])));
+
+        let later = ThreadShell {
+            body_version: 2,
+            ..shell.clone()
+        };
+        assert!(Thread::from_body(&later, &body.to_bcs()).is_err());
+        let mut short = body.to_bcs();
+        short.pop();
+        assert!(Thread::from_body(&shell, &short).is_err());
+    }
+
+    #[test]
     fn member_periods() {
         let m = MemberInfo {
             periods: vec![
@@ -624,5 +801,10 @@ mod tests {
         let k = KeyVersion::decode(Layout::V4, &k4.to_bcs()).unwrap();
         assert_eq!((k.created_by, k.has_key()), (None, false));
         assert!(KeyVersion::decode(Layout::V5, &k4.to_bcs()).is_err());
+
+        // A versioned-body thread's keys are v0.6 only.
+        let k = KeyVersion::decode(Layout::V6, &k6.to_bcs()).unwrap();
+        assert_eq!((k.sui_epoch, k.min_power), (Some(812), None));
+        assert!(KeyVersion::decode(Layout::V6, &k5.to_bcs()).is_err());
     }
 }

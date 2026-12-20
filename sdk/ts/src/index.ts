@@ -57,6 +57,8 @@ export {
   MoveAbortError,
   BadKeyError,
   ThreadLayout,
+  ThreadShellLayout,
+  ThreadV1Layout,
   MemberInfoLayout,
   KeyVersionLayout,
   KeyVersionLayoutV5,
