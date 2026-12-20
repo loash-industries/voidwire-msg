@@ -359,9 +359,7 @@ impl ThreadObject {
     pub fn from_bcs(bytes: &[u8]) -> bcs::Result<Self> {
         match Thread::from_bcs(bytes) {
             Ok(t) => Ok(Self::Thread(t)),
-            Err(e) => ThreadShell::from_bcs(bytes)
-                .map(Self::Shell)
-                .map_err(|_| e),
+            Err(e) => ThreadShell::from_bcs(bytes).map(Self::Shell).map_err(|_| e),
         }
     }
 }
@@ -790,7 +788,13 @@ mod tests {
         };
         let k = KeyVersion::decode(Layout::V5, &k5.to_bcs()).unwrap();
         assert_eq!(
-            (k.created_by, k.ou_epoch, k.has_key(), k.sui_epoch, k.min_power),
+            (
+                k.created_by,
+                k.ou_epoch,
+                k.has_key(),
+                k.sui_epoch,
+                k.min_power
+            ),
             (Some([8; 32]), Some(3), true, None, None)
         );
         let k4 = KeyVersionV4 {
