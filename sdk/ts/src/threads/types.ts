@@ -3,6 +3,7 @@
 // Seal (the real protocol), and `dev.ts` keeps both on the client for working
 // against a gateway in unanchored dev mode before the Move package is deployed.
 
+import type { ExtensionValue } from '../bcs.ts';
 import type { Bytes } from '../bytes.ts';
 
 export type GatewayTerm = { gateway: string; startedAtMs: number };
@@ -30,6 +31,12 @@ export type ThreadInfo = {
   keyOuEpochsTableId?: string;
   /** `ou` threads: the OU whose board are the members, from `scope_data` (6.1). */
   ou?: string;
+  /**
+   * `ou-stake` threads: the stake-voting OU and the thread's own `min_power`,
+   * from `scope_data`. The threshold is the higher of this and the OU's
+   * `min_vote_power` (ADR 0001).
+   */
+  ouStake?: { ou: string; minPower: bigint };
   /**
    * An app-side label. v1 has nowhere to store a thread name (the `thread-meta`
    * kind is reserved for phase 2), so this comes from the app, never the chain.
@@ -76,8 +83,53 @@ export type Membership =
       uncertain?: MemberPeriod[];
       /** `members-ou` threads: an attached OU whose board the address is on now. */
       via?: string;
+      /**
+       * `ou-stake` threads: how the address is a member in the current Sui
+       * epoch, or why it isn't. Membership there is fixed per epoch, so
+       * `periods` covers only the current one and earlier epochs are
+       * `uncertain`: a reader checks a message with `checkSender` (8.2).
+       */
+      stake?: OuStakeStanding;
     }
   | { status: 'unknown'; reason: string };
+
+/** A route into an `ou-stake` thread (ADR 0001, Decision 1). */
+export type OuStakeRoute =
+  /** The address's own account delegate. No `via` on its messages. It may create and move a thread at proposer weight. */
+  | { kind: 'account'; delegate: string }
+  /** An OU delegate whose voter, `votingOu`, has the address on its board. Its messages name `delegate` in `via`. */
+  | { kind: 'ou-delegate'; delegate: string; votingOu: string };
+
+/** An address's standing in an `ou-stake` thread in Sui epoch `epoch`. */
+export type OuStakeStanding = {
+  epoch: bigint;
+  /** The thread's threshold now: the higher of the OU's `min_vote_power` and the thread's `min_power`. */
+  threshold: bigint;
+  /** The route it's a member through, if any. The account route comes first. */
+  route?: OuStakeRoute;
+  /** The route's delegate's weight for this epoch, or the account delegate's when there's no route. */
+  weight: bigint;
+  /** Why there's no route. */
+  reason?: string;
+};
+
+/** What a reader knows about a message, to check its sender on an `ou-stake` thread (8.2). */
+export type SenderCheckInput = {
+  /** The message's effective time. */
+  atMs: number;
+  /** The Sui epoch holding `atMs`, if the reader could map it. */
+  epoch?: bigint;
+  /** The key version it was sent under: its recorded threshold is the one the sender had to reach. */
+  keyVersion: number;
+  /** The delegate its `via` extension names. Without one, the sender's own account delegate. */
+  via?: string;
+};
+
+/** Whether a message's sender was a member when they sent it. `unverified` when the objects on chain can't say. */
+export type SenderCheck = { status: 'member' | 'non-member' | 'unverified'; reason?: string };
+
+/** What a sender signs under: the key version, and envelope extensions the scope asks for, such as `via` (5.2, ADR 0001). */
+export type SendPlan = { thread: ThreadInfo; keyVersion: number; ext: ExtensionValue[] };
 
 /** Was the address a member at `atMs`? Periods are half-open: added <= t < removed. */
 export const memberAt = (periods: MemberPeriod[], atMs: number): boolean =>
@@ -89,6 +141,11 @@ export interface ThreadSource {
   membership(thread: ThreadInfo, address: string): Promise<Membership>;
   /** The listed addresses that are members now. OU boards aren't listed: they're checked live. */
   listMembers?(thread: ThreadInfo): Promise<ListedMember[]>;
+  /**
+   * `ou-stake` threads: whether `sender` was a member when it sent a message,
+   * at the message's Sui epoch, through the route its `via` names (8.2).
+   */
+  checkSender?(thread: ThreadInfo, sender: string, at: SenderCheckInput): Promise<SenderCheck>;
 }
 
 export type ListedMember = { address: string; periods: MemberPeriod[]; addedBy?: string };
@@ -127,6 +184,13 @@ export type CreateThreadInput = {
    * such as `ouThreadNonce(ou)`, lets others find the thread from its creator.
    */
   nonce?: bigint;
+  /**
+   * An `ou-stake` thread of a stake-voting OU, found by `name` and
+   * `minPower` (default 0: the OU's `min_vote_power` alone). Only the owner
+   * of an account delegate at proposer weight can create one. Not with
+   * `members`, `admins`, `ous`, `ou` or `nonce` (ADR 0001).
+   */
+  ouStake?: { ou: string; name: string; minPower?: bigint };
 };
 
 export interface ThreadAdmin {
@@ -160,6 +224,13 @@ export interface ThreadBackend {
    * epoch, or the latest key won't decrypt (5.4, 8.1, 8.3).
    */
   prepareToSend?(thread: ThreadInfo): Promise<ThreadInfo>;
+  /**
+   * As `prepareToSend`, and says which key version to send under and which
+   * envelope extensions to add. On an `ou-stake` thread that's the newest key
+   * the sender can open, and `via` for a member through an OU delegate.
+   * `refused` is the gateway's code when this is a retry, such as `stale_key`.
+   */
+  prepareSend?(thread: ThreadInfo, opts?: { refused?: string }): Promise<SendPlan>;
   /** Checks IDs before attaching them as OUs: each must be exactly the deployment's `ou::OU` (6.1). */
   describeOus?(ous: string[], address?: string): Promise<OuCheck[]>;
   /**
@@ -168,4 +239,10 @@ export interface ThreadBackend {
    * `ou` threads of exactly this OU (5.4, 6.1).
    */
   findOuThreads?(ou: string, creators: string[], nonce: bigint): Promise<ThreadInfo[]>;
+  /**
+   * The `ou-stake` thread `name` of stake-voting OU `ou` at `minPower`, or
+   * undefined if nobody has created it. Its ID is derived from those three,
+   * so this is one read, with no roster and no indexer (ADR 0001).
+   */
+  findOuStakeThread?(ou: string, name: string, minPower?: bigint): Promise<ThreadInfo | undefined>;
 }

@@ -26,6 +26,15 @@
 // The OU is the thread's `scope_data`, and each key version records the OU's
 // `encrypt_epoch`, so a board removal makes the key stale. Calls pass the OU
 // object: create_ou, rotate_key_ou and seal_approve_ou (6.1).
+//
+// An `ou-stake` thread (ADR 0001) belongs to a stake-voting OU: its members are
+// the owners of the OU's delegates at the thread's threshold, and the boards of
+// OUs that vote with an OU delegate there. Its ID is derived from the OU, a
+// `min_power` and a name, so anyone finds it in one read. Membership is proved
+// in the transaction that acts, with stake_member or stake_member_via, and Seal
+// approves through seal_approve_ou_stake or seal_approve_ou_stake_via. Any key
+// that isn't stale is valid: the SDK sends under the newest one it can open and
+// rotates when that one goes stale, in the background during the grace.
 
 import { bcs } from '@mysten/sui/bcs';
 import { Transaction } from '@mysten/sui/transactions';
@@ -35,7 +44,29 @@ import { createSealSessionDelegation } from '../auth.ts';
 import { asBytes, type Bytes, concat, idBytes, normalizeId, randomBytes, toHex, u32le, utf8 } from '../bytes.ts';
 import { blake2b256, domain } from '../hash.ts';
 import { newKey } from '../cipher.ts';
-import { ThreadField, ThreadScope } from '../names.ts';
+import { isValidName, ThreadField, ThreadScope } from '../names.ts';
+import {
+  BindingLayout,
+  delegateId,
+  deriveOuStakeThreadId,
+  gteBps,
+  historyCovers,
+  inStaleGrace,
+  keyStaleness,
+  type KeyStamp,
+  ouStakeThreshold,
+  parseDelegate,
+  parseOuStakeScope,
+  parseStakedOu,
+  parseTotalStake,
+  powerAt,
+  type Stale,
+  type StakedOu,
+  type StakeObject,
+  type StakingIds,
+  totalStakeId,
+  viaDelegate,
+} from './ou-stake.ts';
 import {
   attachedOus,
   type CreateThreadInput,
@@ -45,7 +76,11 @@ import {
   NoAccessError,
   type OuAttachment,
   type OuCheck,
+  type OuStakeRoute,
+  type OuStakeStanding,
   type ListedMember,
+  type SenderCheck,
+  type SendPlan,
   type ThreadAdmin,
   type ThreadBackend,
   type ThreadInfo,
@@ -76,8 +111,17 @@ export const MOVE = {
   rotateKeyMembersOu: 'thread::rotate_key_members_ou',
   removeMembersMembersOu: 'thread::remove_members_members_ou',
   sealApproveMembersOu: 'thread::seal_approve_members_ou',
+  // `ou-stake` threads (ADR 0001). Each takes the OU's staking coin as its type argument but rotate_key_ou_stake.
+  stakeMember: 'thread::stake_member',
+  stakeMemberVia: 'thread::stake_member_via',
+  createOuStake: 'thread::create_ou_stake',
+  rotateKeyOuStake: 'thread::rotate_key_ou_stake',
+  setGatewayOuStake: 'thread::set_gateway_ou_stake',
+  sealApproveOuStake: 'thread::seal_approve_ou_stake',
+  sealApproveOuStakeVia: 'thread::seal_approve_ou_stake_via',
   threadType: 'thread::Thread',
   threadKeyType: 'thread::ThreadKey',
+  scopedThreadKeyType: 'thread::ScopedThreadKey',
 } as const;
 
 /** The armature::ou functions this SDK calls, in simulation only. */
@@ -109,6 +153,18 @@ export const ThreadAbort = {
   EWrongSender: 20,
   EOusMismatch: 21,
   EOuNotAttached: 22,
+  // `ou-stake` threads (ADR 0001).
+  EBadName: 23,
+  ENotStaked: 24,
+  EWrongCoin: 25,
+  EWrongStakeScope: 26,
+  ENotOwnDelegate: 27,
+  ENotOuDelegate: 28,
+  EWrongVoter: 29,
+  EBelowThreshold: 30,
+  ENotAccountDelegate: 31,
+  EBelowProposerWeight: 32,
+  ERotationLimit: 33,
 } as const;
 
 const Address = bcs.Address;
@@ -273,8 +329,14 @@ export type Deployment = {
   /** The shared ThreadRegistry that thread IDs derive from. */
   thread_registry_id?: string | null;
   gateway_cap_id?: string | null;
-  /** Armature's package, for `members-ou` threads. */
+  /** Armature's package, for `members-ou`, `ou` and `ou-stake` threads. */
   armature_package_id?: string | null;
+  /** `armature_staking`'s original ID, for `ou-stake` threads. From the `ou-stake` publish on. */
+  armature_staking_package_id?: string | null;
+  /** `armature_proposals`'s original ID. From the `ou-stake` publish on. */
+  armature_proposals_package_id?: string | null;
+  /** Armature's shared `StakingRegistry`, for `ou-stake` threads. From the `ou-stake` publish on. */
+  staking_registry_id?: string | null;
   seal?: { key_servers: (string | SealServerConfig)[]; threshold: number } | null;
 };
 
@@ -300,18 +362,44 @@ export interface SuiThreadsOptions {
   wallet?: WalletSigner;
   /** Told when the latest key version won't decrypt, before the SDK rotates past it (5.4). Defaults to console.warn. */
   onBadKey?: (bad: BadKeyError) => void;
-  /** Armature's package ID. Needed for `members-ou` threads, to check OU boards and epochs (6.1). */
+  /** Armature's package ID. Needed for `members-ou`, `ou` and `ou-stake` threads, to check OU boards, epochs and staking parameters (6.1). */
   armaturePackageId?: string;
+  /**
+   * `armature_staking`'s original ID, which defines `Delegate`, `TotalStake`
+   * and the keys their IDs derive from. Needed for `ou-stake` threads (ADR 0001).
+   */
+  armatureStakingPackageId?: string;
+  /**
+   * `armature_proposals`'s original ID, as deployment.json records it. The SDK
+   * doesn't need it: whether a bound delegate is an OU's is checked on chain,
+   * by the thread package's `stake_member_via`.
+   */
+  armatureProposalsPackageId?: string;
+  /** Armature's shared `StakingRegistry`, the parent of every delegate's and total's ID. Needed for `ou-stake` threads. */
+  stakingRegistryId?: string;
+  /**
+   * `ou-stake` threads: the OU delegates through which `address` may be a
+   * member of `ou`'s threads, tried in order after the address's own account
+   * delegate. An OU delegate belongs to the OU that staked, which may be the
+   * parent of the OU whose board the member sits on, so the SDK can't find it
+   * alone: it comes from the app or an indexer (ADR 0001).
+   */
+  ouStakeDelegates?: (ou: string, address: string) => readonly string[] | Promise<readonly string[]>;
 }
 
 /** Options for suiThreads from a deployment.json. */
-export function fromDeployment(d: Deployment): Pick<SuiThreadsOptions, 'packageId' | 'originalPackageId' | 'threadRegistryId' | 'seal' | 'armaturePackageId'> {
+export function fromDeployment(
+  d: Deployment,
+): Pick<SuiThreadsOptions, 'packageId' | 'originalPackageId' | 'threadRegistryId' | 'seal' | 'armaturePackageId' | 'armatureStakingPackageId' | 'armatureProposalsPackageId' | 'stakingRegistryId'> {
   const servers = (d.seal?.key_servers ?? TESTNET_SEAL_SERVERS).map((s) => (typeof s === 'string' ? { objectId: s, weight: 1 } : s));
   return {
     packageId: d.package_id,
     originalPackageId: d.original_package_id,
     threadRegistryId: d.thread_registry_id ?? undefined,
     armaturePackageId: d.armature_package_id ?? undefined,
+    armatureStakingPackageId: d.armature_staking_package_id ?? undefined,
+    armatureProposalsPackageId: d.armature_proposals_package_id ?? undefined,
+    stakingRegistryId: d.staking_registry_id ?? undefined,
     seal: { servers, threshold: d.seal?.threshold ?? TESTNET_SEAL_THRESHOLD },
   };
 }
@@ -357,8 +445,26 @@ export class BadKeyError extends Error {
   }
 }
 
+/**
+ * Creating or moving an `ou-stake` thread needs the caller's own account
+ * delegate at the thread's threshold and at proposer weight: at least
+ * `min_propose_bps` of the scope's total for this Sui epoch (ADR 0001,
+ * Decisions 3 and 4). A member through an OU delegate can't.
+ */
+export class BelowProposerWeightError extends Error {
+  readonly code = 'below_proposer_weight';
+  constructor(
+    readonly detail: { delegate: string; weight: bigint; threshold: bigint; total: bigint; minProposeBps: bigint },
+    reason: string,
+  ) {
+    super(reason);
+  }
+}
+
 /** How long a refused key version stays refused without asking again (getKey). */
 const DENIED_TTL_MS = 30_000;
+/** `ou-stake`: a stale key is sent under in the grace only if this much of it is left, so a gateway's clock doesn't refuse it. */
+const GRACE_MARGIN_MS = 30_000;
 
 export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
   const pkg = normalizeId(opts.packageId);
@@ -599,6 +705,293 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     return ThreadV1Layout.parse(r.dynamicField.value.bcs);
   }
 
+  // ---------- `ou-stake` threads (ADR 0001) ----------
+  //
+  // The member set is fixed for a Sui epoch, since `power_at` reads the end of
+  // the previous one, so delegate weights and the scope's TotalStake are
+  // cached per epoch. The OU's `min_vote_power`, a bound delegate's voter and
+  // the voter's board change at once, so those are cached for OU_CACHE_MS, as
+  // `ou` boards are. A refresh of the thread drops them.
+
+  const isOuStake = (t: ThreadInfo) => t.scope === ThreadScope.OuStake;
+  const ouStakeOf = (t: ThreadInfo) => {
+    if (!t.ouStake) throw new Error(`thread ${t.threadId} is not an ou-stake thread`);
+    return t.ouStake;
+  };
+  const stakingIds = (): StakingIds => {
+    if (!opts.armatureStakingPackageId || !opts.stakingRegistryId) {
+      throw new Error('ou-stake threads need armatureStakingPackageId and stakingRegistryId (armature_staking_package_id and staking_registry_id in deployment.json)');
+    }
+    return { package: normalizeId(opts.armatureStakingPackageId), registry: normalizeId(opts.stakingRegistryId) };
+  };
+  const stakingType = (name: 'Delegate' | 'TotalStake', coin: string) => normalizeStructTag(`${stakingIds().package}::staking::${name}<${coin}>`);
+  const sameType = (got: string | undefined, want: string) => {
+    try {
+      return !!got && normalizeStructTag(got) === want;
+    } catch {
+      return false;
+    }
+  };
+
+  type SuiEpoch = { epoch: bigint; startMs: number; durationMs?: number };
+  let epochCache: { at: number; v: Promise<SuiEpoch> } | undefined;
+  /** Sui's current epoch and when it began. Re-read every OU_CACHE_MS, so an epoch change shows within that. */
+  function currentEpoch(): Promise<SuiEpoch> {
+    if (epochCache && Date.now() - epochCache.at <= OU_CACHE_MS) return epochCache.v;
+    const c = opts.client;
+    const v = (async () => {
+      const get = typeof c.getCurrentSystemState === 'function' ? () => c.getCurrentSystemState() : typeof c.core?.getCurrentSystemState === 'function' ? () => c.core.getCurrentSystemState() : undefined;
+      if (!get) throw new Error('ou-stake threads need a Sui client with getCurrentSystemState');
+      const r = await get();
+      const s = r.systemState ?? r;
+      const durationMs = Number(s.parameters?.epochDurationMs ?? s.epochDurationMs);
+      return { epoch: BigInt(s.epoch), startMs: Number(s.epochStartTimestampMs), durationMs: Number.isFinite(durationMs) && durationMs > 0 ? durationMs : undefined };
+    })();
+    const entry = { at: Date.now(), v };
+    v.catch(() => epochCache === entry && (epochCache = undefined));
+    epochCache = entry;
+    return v;
+  }
+
+  /** Caches a promise for `ttlMs`, or until it fails. */
+  function cached<T>(map: Map<string, { at: number; v: Promise<T> }>, key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
+    const hit = map.get(key);
+    if (hit && Date.now() - hit.at <= ttlMs) return hit.v;
+    const entry = { at: Date.now(), v: load() };
+    entry.v.catch(() => map.get(key) === entry && map.delete(key));
+    map.set(key, entry);
+    return entry.v;
+  }
+
+  const stakedCache = new Map<string, { at: number; v: Promise<StakedOu> }>();
+  /** A stake-voting OU's coin, scope, `min_vote_power` and `min_propose_bps`, from its `governance`. */
+  function stakedOu(ou: string): Promise<StakedOu> {
+    const id = normalizeId(ou);
+    return cached(stakedCache, id, OU_CACHE_MS, async () => {
+      if (!opts.armaturePackageId) throw new Error('ou-stake threads need armaturePackageId (armature_package_id in deployment.json)');
+      const want = normalizeStructTag(`${normalizeId(opts.armaturePackageId)}::ou::OU`);
+      const res = await opts.client.getObject({ objectId: id, include: { content: true } });
+      if (!sameType(res.object?.type, want)) throw new Error(`${id} is a ${res.object?.type ?? 'object of unknown type'}, not this deployment's Armature OU`);
+      let s: StakedOu | undefined;
+      try {
+        s = parseStakedOu(res.object.content);
+      } catch (e) {
+        throw new Error(`couldn't read OU ${id}'s governance: ${(e as Error).message}`);
+      }
+      if (!s) throw new Error(`OU ${id} is governed by a board, not by stake, so it has no ou-stake threads`);
+      return s;
+    });
+  }
+
+  /** Per-epoch caches. Entries from earlier epochs are dropped as they pile up. */
+  const delegateCache = new Map<string, { at: number; v: Promise<StakeObject | undefined> }>();
+  const totalCache = new Map<string, { at: number; v: Promise<StakeObject | undefined> }>();
+  const perEpoch = <T,>(map: Map<string, { at: number; v: Promise<T> }>, key: string, epoch: bigint, load: () => Promise<T>) => {
+    if (map.size > 512) for (const k of map.keys()) if (!k.endsWith(`|${epoch}`)) map.delete(k);
+    return cached(map, `${key}|${epoch}`, Number.POSITIVE_INFINITY, load);
+  };
+
+  /** A staking object by ID, or undefined if no object has it. An object of another type is an error. */
+  async function readStakeObject(id: string, type: string, parse: (b: Uint8Array) => StakeObject): Promise<StakeObject | undefined> {
+    let res: any;
+    try {
+      res = await opts.client.getObject({ objectId: id, include: { content: true } });
+    } catch (e) {
+      if (isNotFound(e)) return undefined;
+      throw e;
+    }
+    if (!res.object?.content) return undefined;
+    // Anyone can open the same staking scope under a worthless coin, so a delegate of another coin must not count.
+    if (!sameType(res.object.type, type)) throw new Error(`${id} is a ${res.object.type ?? 'object of unknown type'}, not a ${type}`);
+    return parse(res.object.content);
+  }
+
+  /** The `Delegate<coin>` with this ID as read in Sui epoch `epoch`: its weights for that epoch and earlier don't change during it. */
+  const delegateAt = (id: string, coin: string, epoch: bigint) =>
+    perEpoch(delegateCache, `${normalizeId(id)}|${coin}`, epoch, () => readStakeObject(normalizeId(id), stakingType('Delegate', coin), parseDelegate));
+
+  /** The scope's `TotalStake`, as read in `epoch`. Its entries for earlier epochs are never rewritten. */
+  const totalStakeAt = (s: StakedOu, epoch: bigint) => {
+    const id = totalStakeId(stakingIds(), s.coin, s.scope);
+    return perEpoch(totalCache, id, epoch, () => readStakeObject(id, stakingType('TotalStake', s.coin), parseTotalStake));
+  };
+
+  /** A bound delegate's binding, or undefined for an account delegate. Only the staking module can add fields to a Delegate. */
+  async function readBinding(delegate: string): Promise<{ issuer: string; voter: string } | undefined> {
+    let cursor: string | null = null;
+    do {
+      const page: any = await opts.client.listDynamicFields({ parentId: delegate, cursor, limit: 50, include: { value: true } });
+      for (const f of page.dynamicFields) {
+        if (/::staking::BindingKey$/.test(f.name?.type ?? '') && f.value?.bcs) {
+          const b = BindingLayout.parse(f.value.bcs);
+          return { issuer: b.issuer.name, voter: normalizeId(b.voter) };
+        }
+      }
+      cursor = page.hasNextPage ? page.cursor : null;
+    } while (cursor);
+    return undefined;
+  }
+
+  /** Why a simulated call aborted: the code, when it was the thread module's own. */
+  const threadAbortOf = (r: any): number | undefined => {
+    const err = r?.FailedTransaction?.status?.error ?? r?.FailedTransaction?.effects?.status?.error;
+    const module = err?.MoveAbort?.location?.module;
+    return module === undefined || module === 'thread' ? abortCode(err) : undefined;
+  };
+
+  /** An OU delegate's route for `address`, as `stake_member_via` decides it on chain. Doesn't look at the weight. */
+  type ViaCheck = { ok: true; voter: string } | { ok: false; voter?: string; code?: number; reason: string; notOuDelegate?: boolean };
+  const viaCache = new Map<string, { at: number; v: Promise<ViaCheck> }>();
+  function checkVia(s: StakedOu, delegate: string, address: string): Promise<ViaCheck> {
+    const d = normalizeId(delegate);
+    const who = normalizeId(address);
+    return cached(viaCache, `${s.ou}|${d}|${who}`, OU_CACHE_MS, async (): Promise<ViaCheck> => {
+      const binding = await readBinding(d);
+      if (!binding) return { ok: false, reason: `${d} is an account delegate, not an OU delegate`, notOuDelegate: true };
+      // stake_member_via checks the issuer is Armature's DelegationAuth, the voter, and the board.
+      const tx = new Transaction();
+      tx.setSender(who);
+      tx.moveCall({ target: target(MOVE.stakeMemberVia), typeArguments: [s.coin], arguments: [tx.object(s.ou), tx.object(d), tx.object(binding.voter)] });
+      const r = await opts.client.simulateTransaction({ transaction: tx, include: { commandResults: true } });
+      if (r.$kind === 'Transaction') return { ok: true, voter: binding.voter };
+      const code = threadAbortOf(r);
+      const voter = binding.voter;
+      if (code === ThreadAbort.ENotOuDelegate) return { ok: false, voter, code, reason: `${d} wasn't registered by Armature for an OU, so it admits nobody`, notOuDelegate: true };
+      if (code === ThreadAbort.ENotGovernanceMember) return { ok: false, voter, code, reason: `not on the board of ${voter}, the OU that votes with delegate ${d}` };
+      if (code === ThreadAbort.EWrongStakeScope || code === ThreadAbort.EWrongCoin) return { ok: false, voter, code, reason: `${d} isn't a delegate of the OU's staking scope and coin`, notOuDelegate: true };
+      return { ok: false, voter, code, reason: `stake_member_via refused delegate ${d}${code === undefined ? '' : ` (abort ${code})`}` };
+    });
+  }
+
+  /** The address to act as: the signed-in session's sender. */
+  const me = () => {
+    const a = opts.session()?.sender ?? opts.wallet?.address ?? opts.executor?.address;
+    if (!a) throw new NoAccessError('not signed in');
+    return normalizeId(a);
+  };
+
+  /**
+   * How `address` is a member of an `ou-stake` thread in the current Sui epoch:
+   * its own account delegate first, then the OU delegates `ouStakeDelegates`
+   * names, in order (ADR 0001, Decision 1).
+   */
+  async function standing(t: ThreadInfo, address: string): Promise<OuStakeStanding> {
+    const { ou, minPower } = ouStakeOf(t);
+    const who = normalizeId(address);
+    const [s, { epoch }] = await Promise.all([stakedOu(ou), currentEpoch()]);
+    const threshold = ouStakeThreshold(s.minVotePower, minPower);
+    const own = delegateId(stakingIds(), s.coin, s.scope, who);
+    // Derived from the owner's address, so it's theirs and isn't bound: a bound delegate's owner is a hash.
+    const d = await delegateAt(own, s.coin, epoch);
+    const weight = d ? powerAt(d.history, epoch) : 0n;
+    if (d && weight >= threshold) return { epoch, threshold, weight, route: { kind: 'account', delegate: own } };
+    const reasons = [d ? `their delegate's weight this epoch, ${weight}, is below the thread's threshold, ${threshold}` : "they have no delegate in the OU's staking scope"];
+    for (const raw of (await opts.ouStakeDelegates?.(ou, who)) ?? []) {
+      const delegate = normalizeId(raw);
+      let od: StakeObject | undefined;
+      try {
+        od = await delegateAt(delegate, s.coin, epoch);
+      } catch (e) {
+        reasons.push((e as Error).message);
+        continue;
+      }
+      const w = od ? powerAt(od.history, epoch) : 0n;
+      if (!od) reasons.push(`OU delegate ${delegate} doesn't exist`);
+      else if (od.scope !== s.scope) reasons.push(`${delegate} isn't in the OU's staking scope`);
+      else if (w < threshold) reasons.push(`OU delegate ${delegate}'s weight this epoch, ${w}, is below the threshold, ${threshold}`);
+      else {
+        const v = await checkVia(s, delegate, who);
+        if (v.ok) return { epoch, threshold, weight: w, route: { kind: 'ou-delegate', delegate, votingOu: v.voter } };
+        reasons.push(v.reason);
+      }
+    }
+    return { epoch, threshold, weight, reason: reasons.join('; ') };
+  }
+
+  /** Forgets what changes at once: the OU's parameters, voters and boards, and the epoch. */
+  const forgetOuStake = (ou: string) => {
+    stakedCache.delete(normalizeId(ou));
+    for (const k of viaCache.keys()) if (k.startsWith(`${normalizeId(ou)}|`)) viaCache.delete(k);
+    epochCache = undefined;
+  };
+
+  /** What a key version records for the stale rules. Key versions never change. */
+  const stampCache = new Map<string, Promise<KeyStamp | undefined>>();
+  function keyStamp(t: ThreadInfo, v: number): Promise<KeyStamp | undefined> {
+    const k = `${t.threadId}:${v}`;
+    let p = stampCache.get(k);
+    if (!p) {
+      const loading = readKeyVersion(t, v).then((kv) => (kv.suiEpoch === undefined || kv.minPower === undefined ? undefined : { suiEpoch: kv.suiEpoch, threshold: kv.minPower }));
+      loading.catch(() => stampCache.get(k) === loading && stampCache.delete(k));
+      stampCache.set(k, loading);
+      p = loading;
+    }
+    return p;
+  }
+
+  /**
+   * The Sui epochs `atMs` may fall in, without a history source: the current
+   * one exactly, or an estimate from the epoch length, give or take one.
+   */
+  function epochsAround(atMs: number, now: SuiEpoch): bigint[] {
+    if (atMs >= now.startMs) return [now.epoch];
+    if (!now.durationMs) return [];
+    const est = now.epoch - BigInt(Math.ceil((now.startMs - atMs) / now.durationMs));
+    return [est - 1n, est, est + 1n].filter((e) => e >= 0n && e < now.epoch);
+  }
+
+  /**
+   * Whether `sender` was a member when it sent a message (ADR 0001, "Checking a
+   * sender at a past time"): the weight of the delegate its `via` names, or of
+   * its own account delegate, at the end of the epoch before the message's,
+   * against the threshold the key version records. Through an OU delegate,
+   * also the voter's board, known only now: as on an `ou` thread, someone on
+   * it now counts as a member, and someone off it is unverified. A delegate
+   * whose history no longer reaches that epoch needs staking events, so the
+   * sender is unverified.
+   */
+  async function checkSender(t: ThreadInfo, sender: string, at: { atMs: number; epoch?: bigint; keyVersion: number; via?: string }): Promise<SenderCheck> {
+    const unverified = (reason: string): SenderCheck => ({ status: 'unverified', reason });
+    const nonMember = (reason: string): SenderCheck => ({ status: 'non-member', reason });
+    if (!isOuStake(t)) return unverified(`checkSender is for ou-stake threads, not ${t.scope}`);
+    const who = normalizeId(sender);
+    try {
+      const stamp = await keyStamp(t, at.keyVersion).catch((e) => {
+        if (isNotFound(e)) return null;
+        throw e;
+      });
+      if (stamp === null) return unverified(`the thread has no key version ${at.keyVersion}`);
+      if (!stamp) return unverified(`key version ${at.keyVersion} records no threshold`);
+      const [s, now] = await Promise.all([stakedOu(ouStakeOf(t).ou), currentEpoch()]);
+      const epochs = at.epoch !== undefined ? [at.epoch] : epochsAround(at.atMs, now);
+      if (!epochs.length) return unverified("couldn't map the message's time to a Sui epoch");
+      const named = at.via === undefined ? undefined : normalizeId(at.via);
+      const id = named ?? delegateId(stakingIds(), s.coin, s.scope, who);
+      let d: StakeObject | undefined;
+      try {
+        d = await delegateAt(id, s.coin, now.epoch);
+      } catch (e) {
+        return named ? nonMember(`its via names ${id}, which isn't a delegate of the OU's coin`) : unverified((e as Error).message);
+      }
+      if (!d) return unverified(named ? `the delegate its via names, ${id}, doesn't exist now` : "the sender has no delegate in the OU's staking scope now");
+      if (d.scope !== s.scope) return nonMember(`delegate ${id} isn't in the OU's staking scope`);
+      if (!named && d.owner !== who) return nonMember(`delegate ${id} isn't the sender's`);
+      const history = d.history;
+      const fits = epochs.map((e) => (historyCovers(history, e) ? powerAt(history, e) >= stamp.threshold : undefined));
+      if (fits.includes(undefined)) return unverified(`delegate ${id}'s history no longer reaches epoch ${epochs[0]}: checking needs staking events from an indexer`);
+      if (fits.every((f) => f === false)) return nonMember(`delegate ${id}'s weight was below the threshold, ${stamp.threshold}, in epoch ${epochs.join(' or ')}`);
+      if (!fits.every((f) => f === true)) return unverified(`the message's epoch is uncertain, and delegate ${id}'s weight crossed the threshold around then`);
+      if (!named) return { status: 'member' };
+      const v = await checkVia(s, id, who);
+      if (v.ok) return { status: 'member', reason: `on the board of ${v.voter}, which votes with delegate ${id} now` };
+      if (v.notOuDelegate) return nonMember(v.reason);
+      // Off the voter's board now, or the voter changed since: either may have been otherwise then.
+      return unverified(v.reason);
+    } catch (e) {
+      return unverified(`couldn't check the sender's stake: ${(e as Error).message}`);
+    }
+  }
+
   const source: ThreadSource = {
     async getThread(threadId, o = {}) {
       const id = normalizeId(threadId);
@@ -629,6 +1022,11 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
         info.ou = normalizeId(info.scopeData);
         if (o.refresh) for (const k of ouCache.keys()) if (k.startsWith(`${info.ou}|`)) ouCache.delete(k);
       }
+      if (t.scope === ThreadScope.OuStake) {
+        // scope_data is BCS of OuStakeScope { ou, min_power } (ADR 0001).
+        info.ouStake = parseOuStakeScope(info.scopeData);
+        if (o.refresh) forgetOuStake(info.ouStake.ou);
+      }
       if (t.scope === ThreadScope.MembersOu) {
         Object.assign(info, await readThreadOus(id));
         // A refresh re-reads boards and epochs too, e.g. after a gateway's stale_key (7.2).
@@ -639,6 +1037,20 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     },
     async membership(thread, address): Promise<Membership> {
       if (thread.scope === ThreadScope.Members) return addressMembership(thread, address);
+      if (isOuStake(thread)) {
+        // Fixed for the current Sui epoch. Earlier epochs depend on the weight then:
+        // they're uncertain here, and a reader checks each message with checkSender (8.2).
+        let stake: OuStakeStanding;
+        let startMs: number;
+        try {
+          [stake, { startMs }] = await Promise.all([standing(thread, address), currentEpoch()]);
+        } catch (e) {
+          return { status: 'unknown', reason: `couldn't check the OU's stake: ${(e as Error).message}` };
+        }
+        const from = thread.createdAtMs ?? 0;
+        const uncertain: MemberPeriod[] = from < startMs ? [{ addedAtMs: from, removedAtMs: startMs }] : [];
+        return stake.route ? { status: 'member', periods: [{ addedAtMs: Math.max(from, startMs) }], uncertain, stake } : { status: 'not-member', periods: [], uncertain, stake };
+      }
       if (isOu(thread)) {
         // The board now, for the thread's whole life: tenures count roster versions, not time,
         // so someone not on the board now may have been earlier, and is uncertain (6.1, 8.2).
@@ -692,6 +1104,7 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
       } while (cursor);
       return out;
     },
+    checkSender,
   };
 
   /** The OU to approve through, or undefined to use seal_approve as a listed address. */
@@ -706,6 +1119,20 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     const m = await source.membership(thread, address);
     if (m.status === 'member' && m.via) return m.via;
     throw new NoAccessError('not a listed member, and not on the board of an attached OU');
+  }
+
+  /**
+   * `ou-stake`: seal_approve_ou_stake through the address's own account
+   * delegate, or seal_approve_ou_stake_via through an OU delegate and its
+   * voter. Seal checks membership now, for every key version (ADR 0001).
+   */
+  async function sealApproveOuStake(tx: Transaction, sealId: ReturnType<Transaction['pure']['vector']>, thread: ThreadInfo, address: string) {
+    const s = await standing(thread, address);
+    if (!s.route) throw new NoAccessError(`not a member of this ou-stake thread: ${s.reason}`);
+    const staked = await stakedOu(ouStakeOf(thread).ou);
+    const args = [sealId, tx.object(thread.threadId), tx.object(staked.ou), tx.object(s.route.delegate)];
+    if (s.route.kind === 'account') tx.moveCall({ target: target(MOVE.sealApproveOuStake), typeArguments: [staked.coin], arguments: args });
+    else tx.moveCall({ target: target(MOVE.sealApproveOuStakeVia), typeArguments: [staked.coin], arguments: [...args, tx.object(s.route.votingOu)] });
   }
 
   const keys: KeyProvider = {
@@ -748,11 +1175,14 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     const sessionKey = await sealSessionKey();
     const tx = new Transaction();
     const sealId = tx.pure.vector('u8', sealIdentity(thread.threadId, v));
-    // A `members-ou` thread: seal_approve for a listed address, else through an attached OU whose board they're on.
-    // An `ou` thread: always through its OU (6.1).
-    const via = isMembersOu(thread) || isOu(thread) ? await sealApprovalOu(thread, sessionKey.getAddress()) : undefined;
-    if (via) tx.moveCall({ target: target(isOu(thread) ? MOVE.sealApproveOu : MOVE.sealApproveMembersOu), arguments: [sealId, tx.object(thread.threadId), tx.object(via)] });
-    else tx.moveCall({ target: target(MOVE.sealApprove), arguments: [sealId, tx.object(thread.threadId)] });
+    if (isOuStake(thread)) await sealApproveOuStake(tx, sealId, thread, sessionKey.getAddress());
+    else {
+      // A `members-ou` thread: seal_approve for a listed address, else through an attached OU whose board they're on.
+      // An `ou` thread: always through its OU (6.1).
+      const via = isMembersOu(thread) || isOu(thread) ? await sealApprovalOu(thread, sessionKey.getAddress()) : undefined;
+      if (via) tx.moveCall({ target: target(isOu(thread) ? MOVE.sealApproveOu : MOVE.sealApproveMembersOu), arguments: [sealId, tx.object(thread.threadId), tx.object(via)] });
+      else tx.moveCall({ target: target(MOVE.sealApprove), arguments: [sealId, tx.object(thread.threadId)] });
+    }
     const txBytes = await tx.build({ client: opts.client, onlyTransactionKind: true });
     let dek: Bytes;
     try {
@@ -861,6 +1291,177 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     }
   }
 
+  // ---------- `ou-stake`: sending, rotating, creating and finding (ADR 0001) ----------
+
+  /** A `StakeMember` for `route`, built in `tx`: the proof the `ou-stake` functions take. */
+  function stakeMember(tx: Transaction, s: StakedOu, route: OuStakeRoute) {
+    return route.kind === 'account'
+      ? tx.moveCall({ target: target(MOVE.stakeMember), typeArguments: [s.coin], arguments: [tx.object(s.ou), tx.object(route.delegate)] })
+      : tx.moveCall({ target: target(MOVE.stakeMemberVia), typeArguments: [s.coin], arguments: [tx.object(s.ou), tx.object(route.delegate), tx.object(route.votingOu)] });
+  }
+
+  /** Rotations under way, by thread: one at a time, shared by every send that needs it. */
+  const rotating = new Map<string, Promise<ThreadInfo>>();
+
+  /** rotate_key_ou_stake, proving membership through `route` in the same transaction. Returns the thread afterwards. */
+  function rotateOuStake(t: ThreadInfo, route: OuStakeRoute): Promise<ThreadInfo> {
+    const running = rotating.get(t.threadId);
+    if (running) return running;
+    const p = (async () => {
+      const s = await stakedOu(ouStakeOf(t).ou);
+      return addKey(t, (tx, version, enc) =>
+        tx.moveCall({
+          target: target(MOVE.rotateKeyOuStake),
+          arguments: [tx.object(t.threadId), stakeMember(tx, s, route), tx.pure.u32(version), tx.pure.vector('u8', enc), tx.object.clock()],
+        }),
+      );
+    })().finally(() => rotating.delete(t.threadId));
+    rotating.set(t.threadId, p);
+    return p;
+  }
+
+  /**
+   * What to send under on an `ou-stake` thread (ADR 0001, Decision 2). Any key
+   * that isn't stale is valid, so it's the newest key the sender can open,
+   * skipping junk keys. If that key is stale, the sender rotates first, unless
+   * the key is in its 5-minute grace: then the message goes under it and the
+   * rotation runs in the background. A member through an OU delegate names it
+   * in `via`.
+   */
+  async function prepareOuStake(thread: ThreadInfo, refused?: string): Promise<SendPlan> {
+    let t = thread;
+    // A gateway that refused a key as stale has started counting: no grace on the retry.
+    let grace = refused !== 'stale_key';
+    let limited = false;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const s = await standing(t, me());
+      if (!s.route) throw new NoAccessError(`not a member of this ou-stake thread: ${s.reason}`);
+      const route = s.route;
+      const [now, staked] = await Promise.all([currentEpoch(), stakedOu(ouStakeOf(t).ou)]);
+      const total = (await totalStakeAt(staked, now.epoch))?.history ?? [];
+      const clock = { nowMs: Date.now() + GRACE_MARGIN_MS, nowEpoch: now.epoch, epochStartMs: now.startMs };
+      let pick: { version: number; stale?: Stale } | undefined;
+      for (let v = t.keyCount - 1; v >= 0 && !pick; v--) {
+        const stamp = await keyStamp(t, v);
+        const stale: Stale | undefined = stamp ? keyStaleness(stamp, now.epoch, s.threshold, total) : { rule: 'age', sinceEpoch: 0n };
+        // Older keys are no fresher: stop at the first one that can't be sent under.
+        if (stale && !(grace && inStaleGrace(stale, clock))) break;
+        try {
+          await keys.getKey(t, v);
+          pick = { version: v, stale };
+        } catch (e) {
+          if (!(e instanceof BadKeyError)) throw e;
+          (opts.onBadKey ?? ((b) => console.warn(b.message)))(e);
+        }
+      }
+      const plan = (version: number): SendPlan => ({ thread: t, keyVersion: version, ext: route.kind === 'ou-delegate' ? [viaDelegate(route.delegate)] : [] });
+      if (pick && !pick.stale) return plan(pick.version);
+      if (pick) {
+        // In the grace: send now, and rotate in the background. A failure shows at the next send, which rotates first.
+        if (!rotating.has(t.threadId)) rotateOuStake(t, route).catch((e) => console.warn(`ou-stake: background rotation of ${t.threadId} failed: ${(e as Error).message}`));
+        return plan(pick.version);
+      }
+      if (limited) {
+        throw new Error(
+          `the keys of ${t.threadId} you can open are stale, and the rotation limit stops you making another at this Sui epoch and threshold (ADR 0001). Another member can rotate, or try next epoch.`,
+        );
+      }
+      try {
+        t = await rotateOuStake(t, route);
+      } catch (e) {
+        // Another member's rotation landed first, or the rotation limit says this epoch's key was already made: re-read and look again.
+        if (!(e instanceof MoveAbortError) || !(raced(e.code) || e.code === ThreadAbort.ERotationLimit) || attempt >= 2) throw e;
+        limited = e.code === ThreadAbort.ERotationLimit;
+        t = await source.getThread(t.threadId, { refresh: true });
+        grace = false;
+      }
+    }
+    throw new Error(`couldn't find or make a key to send under on ${t.threadId}`);
+  }
+
+  /** `create` for an `ou-stake` thread: stake_member, then create_ou_stake, in one transaction (ADR 0001, Decision 3). */
+  async function createOuStake(registry: string, me: string, input: CreateThreadInput): Promise<ThreadInfo> {
+    const { name, minPower = 0n } = input.ouStake!;
+    const ou = normalizeId(input.ouStake!.ou);
+    if (input.members.length || input.admins?.length || input.ous?.length || input.ou !== undefined || input.nonce !== undefined) {
+      throw new Error("an ou-stake thread's members are its OU's delegates: pass no members, admins, ous, ou or nonce");
+    }
+    if (!isValidName(name)) throw new Error(`not a thread name: ${JSON.stringify(name)}. A name is [a-z0-9][a-z0-9._-]*, at most 64 bytes`);
+    if (minPower < 0n || minPower >= 1n << 64n) throw new Error(`min_power ${minPower} isn't a u64`);
+    const threadId = deriveOuStakeThreadId(registry, original, ou, minPower, name);
+    const [s, { epoch }] = await Promise.all([stakedOu(ou), currentEpoch()]);
+    const threshold = ouStakeThreshold(s.minVotePower, minPower);
+    const delegate = delegateId(stakingIds(), s.coin, s.scope, me);
+    const [d, total, existing] = await Promise.all([
+      delegateAt(delegate, s.coin, epoch),
+      totalStakeAt(s, epoch),
+      opts.client.getObject({ objectId: threadId }).then(
+        (r: any) => !!r.object,
+        (e: unknown) => (isNotFound(e) ? false : Promise.reject(e)),
+      ),
+    ]);
+    if (existing) throw new Error(`OU ${ou} already has the ou-stake thread "${name}" at min_power ${minPower}: ${threadId}. findOuStakeThread returns it.`);
+    // Proposer weight: the caller's own account delegate at the threshold and at min_propose_bps of the total (Decision 4).
+    const weight = d ? powerAt(d.history, epoch) : 0n;
+    const totalWeight = total ? powerAt(total.history, epoch) : 0n;
+    const detail = { delegate, weight, threshold, total: totalWeight, minProposeBps: s.minProposeBps };
+    const bar = `Only the owner of an account delegate at the thread's threshold (${threshold}) holding at least ${s.minProposeBps} bps of the scope's total (${totalWeight}) this epoch can create an ou-stake thread; a member through an OU delegate can't.`;
+    if (!d) throw new BelowProposerWeightError(detail, `${me} has no account delegate in OU ${ou}'s staking scope. ${bar}`);
+    if (weight < threshold || !gteBps(weight, totalWeight, s.minProposeBps)) throw new BelowProposerWeightError(detail, `${me}'s delegate has ${weight} this epoch. ${bar}`);
+    const dek = newKey();
+    const enc = await encryptKey(threadId, 0, dek);
+    const tx = new Transaction();
+    const member = stakeMember(tx, s, { kind: 'account', delegate });
+    tx.moveCall({
+      target: target(MOVE.createOuStake),
+      typeArguments: [s.coin],
+      arguments: [
+        tx.object(registry),
+        member,
+        tx.object(totalStakeId(stakingIds(), s.coin, s.scope)),
+        tx.pure.string(name),
+        tx.pure.u64(minPower),
+        tx.pure.vector('u8', enc),
+        tx.pure.id(normalizeId(input.gateway)),
+        tx.object.clock(),
+      ],
+    });
+    let created: { objectId: string; type?: string }[];
+    try {
+      ({ created } = await exec().execute(tx));
+    } catch (e) {
+      // The weights moved between the check and the transaction.
+      if (e instanceof MoveAbortError && (e.code === ThreadAbort.EBelowProposerWeight || e.code === ThreadAbort.EBelowThreshold)) throw new BelowProposerWeightError(detail, `${e.message}. ${bar}`);
+      throw e;
+    }
+    const made = created.find((o) => isThreadType(o.type));
+    if (made && normalizeId(made.objectId) !== threadId) {
+      throw new Error(`created thread ${made.objectId}, but derived ${threadId}: key 0 is encrypted to the wrong identity`);
+    }
+    deks.set(`${threadId}:0`, dek);
+    const info = await source.getThread(threadId, { refresh: true });
+    info.label = input.label;
+    return info;
+  }
+
+  /** The `ou-stake` thread `name` of `ou` at `minPower`, from its derived ID, or undefined if nobody has made it. */
+  async function findOuStakeThread(ou: string, name: string, minPower = 0n): Promise<ThreadInfo | undefined> {
+    if (!opts.threadRegistryId) throw new Error('finding threads needs threadRegistryId (thread_registry_id in deployment.json)');
+    const threadId = deriveOuStakeThreadId(normalizeId(opts.threadRegistryId), original, ou, minPower, name);
+    let t: ThreadInfo;
+    try {
+      t = await source.getThread(threadId, { refresh: true });
+    } catch (e) {
+      if (isNotFound(e)) return undefined;
+      throw e;
+    }
+    // Only create_ou_stake makes a thread at this ID, so this always holds; a reader checks anyway.
+    if (t.scope !== ThreadScope.OuStake || t.ouStake?.ou !== normalizeId(ou) || t.ouStake.minPower !== minPower) {
+      throw new Error(`${threadId} isn't OU ${ou}'s ou-stake thread "${name}" at min_power ${minPower}`);
+    }
+    return t;
+  }
+
   /** `create` for an `ou` thread: create_ou, with no admins or listed members (6.1). */
   async function createOu(registry: string, me: string, input: CreateThreadInput): Promise<ThreadInfo> {
     const ou = normalizeId(input.ou!);
@@ -908,12 +1509,19 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     return found.sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
   }
 
+  async function prepareSend(thread: ThreadInfo, o: { refused?: string } = {}): Promise<SendPlan> {
+    if (isOuStake(thread)) return prepareOuStake(thread, o.refused);
+    const t = await rotateIfNeeded(thread.threadId, thread);
+    return { thread: t, keyVersion: t.keyCount - 1, ext: [] };
+  }
+
   const admin: ThreadAdmin = {
     async create(input: CreateThreadInput) {
       if (!opts.threadRegistryId) throw new Error('creating threads needs threadRegistryId (thread_registry_id in deployment.json)');
       const registry = normalizeId(opts.threadRegistryId);
       const ex = exec();
       const me = normalizeId(ex.address);
+      if (input.ouStake !== undefined) return createOuStake(registry, me, input);
       if (input.ou !== undefined) return createOu(registry, me, input);
       // The package adds nobody implicitly. A creator left out of `members` would know
       // key 0, so the thread would start with a rotation due. This SDK lists the
@@ -1056,9 +1664,12 @@ export function suiThreads(opts: SuiThreadsOptions): ThreadBackend {
     keys,
     admin,
     // Rotates first when the thread has no key, a member left, an attached OU's epoch moved, or the
-    // latest key won't open (5.4, 6.1, 8.1). This backend creates and sends to `members`, `ou` and `members-ou` threads.
-    prepareToSend: (thread) => rotateIfNeeded(thread.threadId, thread),
+    // latest key won't open (5.4, 6.1, 8.1). On an `ou-stake` thread, when the newest key the sender
+    // can open is stale (ADR 0001). This backend creates and sends to every scope.
+    prepareToSend: (thread) => prepareSend(thread).then((p) => p.thread),
+    prepareSend,
     describeOus,
     findOuThreads,
+    findOuStakeThread,
   };
 }

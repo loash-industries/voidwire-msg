@@ -23,7 +23,7 @@ import { Outbox, type OutboxEntry, type OutboxSource } from './outbox.ts';
 import { comparePositions, findGaps, parsePosition } from './position.ts';
 import { type QuiltMessage, readMessageRecord, type SealMeta } from './read.ts';
 import { chunkName, messageAt } from './record.ts';
-import { type CreateThreadInput, homeGateway, type Membership, type ThreadBackend, type ThreadInfo } from './threads/types.ts';
+import { type CreateThreadInput, homeGateway, type Membership, type SendPlan, type ThreadBackend, type ThreadInfo } from './threads/types.ts';
 import { holdsZkLogin, SUI_GRAPHQL_URLS, type SuiHistory, suiGraphQLHistory, zkLoginSessionEndMs } from './zklogin.ts';
 import { nodeZstdCodec, type ZstdCodec } from './zstd.ts';
 
@@ -357,6 +357,15 @@ export class VoidwireMsgClient {
       if (!this.backend.findOuThreads) throw new Error('this backend has no OU threads');
       return this.backend.findOuThreads(ou, creators, nonce);
     },
+    /**
+     * A stake-voting OU's `ou-stake` thread `name` at `minPower` (default 0: the
+     * OU's `min_vote_power` alone), or undefined if nobody has created it. One
+     * read: the ID is derived from the three (ADR 0001).
+     */
+    findOuStake: (ou: string, name: string, minPower?: bigint) => {
+      if (!this.backend.findOuStakeThread) throw new Error('this backend has no ou-stake threads');
+      return this.backend.findOuStakeThread(ou, name, minPower);
+    },
     /** Checks IDs offered as OUs: the deployment's `ou::OU` exactly, its epoch, and whether `address` is on its board. */
     describeOus: (ous: string[], address?: string) => {
       if (!this.backend.describeOus) throw new Error('this backend has no OU members');
@@ -469,7 +478,7 @@ export class VoidwireMsgClient {
     return p;
   }
 
-  async #deliverOnce(msgId: string, retry = false): Promise<SendResult> {
+  async #deliverOnce(msgId: string, retry = false, refused?: string): Promise<SendResult> {
     const e = this.outbox.get(msgId);
     if (!e) throw new Error(`not in the outbox: ${msgId}`);
     if (e.state !== 'queued') return { msgId, position: e.position, state: e.state, error: e.error };
@@ -479,8 +488,16 @@ export class VoidwireMsgClient {
 
     // Re-sign when the envelope is near the gateway's clock window, or the thread changed under it.
     if (retry || !e.envelope || !e.envelopeCreatedAtMs || Date.now() - e.envelopeCreatedAtMs > RESIGN_AFTER_MS) {
-      thread = (await this.backend.prepareToSend?.(thread)) ?? thread;
-      const keyVersion = thread.keyCount - 1;
+      // The key version and envelope extensions the thread's scope asks for: on an `ou-stake` thread,
+      // the newest key the sender can open and, through an OU delegate, `via` (ADR 0001).
+      let ext: SendPlan['ext'] = [];
+      let keyVersion: number;
+      if (this.backend.prepareSend) {
+        ({ thread, keyVersion, ext } = await this.backend.prepareSend(thread, { refused }));
+      } else {
+        thread = (await this.backend.prepareToSend?.(thread)) ?? thread;
+        keyVersion = thread.keyCount - 1;
+      }
       if (keyVersion < 0) throw new Error('thread has no key yet');
       const key = await this.backend.keys.getKey(thread, keyVersion);
       await this.#zstdReady;
@@ -497,6 +514,7 @@ export class VoidwireMsgClient {
           key,
           content: fromB64url(e.draft.content),
           chunks: chunks.map((r) => ({ size: r.length, digest: chunkDigest(r) })),
+          ext,
           zstd: this.#zstd,
           maxEnvelopeBytes: info.limits?.max_envelope_bytes,
         },
@@ -531,7 +549,7 @@ export class VoidwireMsgClient {
           if (err.code === 'wrong_gateway' && err.homeGateway && err.homeGatewayUrl) {
             await this.gateways.remember(err.homeGateway, err.homeGatewayUrl).catch(() => undefined);
           }
-          return this.#deliverOnce(msgId, true);
+          return this.#deliverOnce(msgId, true, err.code);
         }
         // The zkLogin login behind the session lapsed. The message waits for the next sign-in.
         if (this.#zkLoginLapsed(err.code)) {

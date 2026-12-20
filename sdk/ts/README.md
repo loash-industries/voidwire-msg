@@ -120,6 +120,24 @@ const [thread] = await client.threads.findOu(ouId, boardAddresses, nonce);
 
 `findOu` keeps only `ou` threads of exactly that OU, so nobody outside its board can plant one. If two board members both created one, it returns both, oldest first.
 
+### The forum of a stake-voting OU
+
+An `ou-stake` thread is the forum of an OU that votes by stake: its members are whoever holds at least the thread's threshold in voting power for that OU, checked live by Seal and the gateway. A member qualifies through their own account delegate, or by sitting on the board of an OU whose delegate holds the stake. Each thread has a name, and its ID derives from the OU, the name and the threshold, so anyone can find it without an indexer. Only an account delegate at the OU's proposer weight can create one. These threads need `armatureStakingPackageId` and `stakingRegistryId`, which `fromDeployment` reads from deployment.json.
+
+```ts
+// Once, by an account delegate at proposer weight. The threshold is minPower (default 0) or the OU's minimum vote power, whichever is higher.
+await client.threads.create({ members: [], ouStake: { ou: ouId, name: 'general', minPower } });
+// Anyone:
+const thread = await client.threads.findOuStake(ouId, 'general', minPower);
+```
+
+Things to know:
+
+- **OU delegates come from your app.** The SDK finds a user's own account delegate itself. It can't find the OU delegates a board member may post through, since one may belong to a parent OU, so pass them as the `ouStakeDelegates(ou, address)` option, from your app or an indexer. Messages sent that way carry a `via` extension naming the delegate.
+- **Creating below proposer weight throws `BelowProposerWeightError`**, with the delegate's weight, the threshold and the OU's total stake in `detail`.
+- **Keys go stale when stake changes.** When the stake behind the latest key has changed, or the key is 7 epochs old, the next sender rotates it before sending, or sends under it during the 5 minutes the gateway still accepts it while the rotation lands.
+- **Senders are checked at the time they sent.** A reader checks a sender's voting power at the end of the epoch before the message's, against the threshold recorded with its key. Without staking history from that time, such as when the stake changed since, the message reads as `unverified`.
+
 ## API overview
 
 `VoidwireMsgClient` groups its methods by area. Every message you receive is a `QuiltMessage`, already verified and decrypted. Its `body` is one of:
@@ -137,6 +155,8 @@ Its `checks` say whether the signature, membership and position held up.
 | `threads.create({ members, admins?, label? })` | Creates a thread homed on `gatewayUrl` |
 | `threads.create({ members: [], ou, nonce? })` | Creates an `ou` thread: the OU's board are the members, and nobody else. Only a board member can |
 | `threads.findOu(ou, creators, nonce)` | Finds an OU's threads made with `nonce` by any of `creators`, oldest first |
+| `threads.create({ members: [], ouStake: { ou, name, minPower? } })` | Creates an `ou-stake` thread: members are whoever holds `minPower` in the OU's voting power. Only an account delegate at proposer weight can |
+| `threads.findOuStake(ou, name, minPower?)` | Finds an OU's `ou-stake` thread by name and threshold, or `undefined` |
 | `threads.get(id)`, `threads.list()` | Read a thread. `list()` works only with the dev backend; on Sui your app tracks its threads |
 | `threads.addMembers`, `threads.removeMembers`, `threads.listMembers` | Manage members. Removing someone rotates the key in the same transaction |
 | `threads.canRead(id)` | Says whether this user can get the latest key, and why not |
@@ -161,6 +181,7 @@ Gateway refusals throw `GatewayError` with the spec's error `code`, such as `not
 - `NoAccessError`: the user isn't a member.
 - `BundleTooLargeError`: the message and its attachments are over the gateway's limit.
 - `GatewayProofError`: the gateway at a URL couldn't prove that it owns it.
+- `BelowProposerWeightError`: creating an `ou-stake` thread needs an account delegate at the OU's proposer weight.
 
 ### Lower-level building blocks
 
