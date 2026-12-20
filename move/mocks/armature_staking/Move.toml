@@ -1,14 +1,20 @@
-# Stand-in for Armature's `armature_staking` package.
+# Interface and localnet mock for Armature's `armature_staking` package.
 #
-# The real Armature package on testnet (0x32b1f98d…9a32, see
-# ../armature/Published.toml) depends on `armature_staking`, so anything that
-# links Armature must list it too, or publishing fails with InvalidLinkage.
-# voidwire_msg uses nothing from it: this package only holds its place in the
-# dependency graph.
+# voidwire_msg reads delegates and a scope's total from it for `ou-stake`
+# threads (ADR 0001): `Delegate`, `TotalStake`, `power_at`, `total_at`,
+# `delegate_scope`, `delegate_owner`, `total_scope`, `is_bound` and
+# `bound_voter`. This package declares them, and the functions the mocks use
+# to make delegates, with the real signatures, layouts and logic as of
+# Armature PR 236 (commit 6b40f7c). The real Armature package also depends on
+# `armature_staking`, so anything that links Armature must list it too, or
+# publishing fails with InvalidLinkage.
 #
-# - On testnet, Published.toml points it at the real package.
 # - On localnet it is published as is (scripts/publish-localnet.sh), before the
-#   Armature mock.
+#   Armature mock. Its `mock_*` functions move stake without coins.
+# - On testnet, Published.toml points it at the real package. That is still
+#   v1, which has no bound delegates: an `ou-stake` publish has to wait until
+#   Armature upgrades `armature_staking` with PR 236, and Published.toml then
+#   takes that version's `published-at`.
 [package]
 name = "armature_staking"
 edition = "2024"

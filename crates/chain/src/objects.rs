@@ -37,6 +37,10 @@ bcs_struct!(Table { id, size });
 /// Which package layout a `Thread` was decoded from. Testnet runs the v0.4
 /// package until its v0.5 publish; localnet runs v0.5. Table entries are
 /// decoded with their thread's layout.
+///
+/// The "ou-stake" publish (ADR 0001) adds fields to `KeyVersion` only, so
+/// its threads read as `V5`, and `KeyVersion::decode` tells the two key
+/// layouts apart by length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
     V4,
@@ -110,7 +114,31 @@ pub struct KeyVersion {
     /// `None` from a v0.4 package, which didn't record it.
     pub created_by: Option<Address>,
     pub ou_epoch: Option<u64>,
+    /// The Sui epoch it was created in. `None` from a package before the
+    /// "ou-stake" publish, which didn't record it.
+    pub sui_epoch: Option<u64>,
+    /// The thread's threshold when created. "ou-stake" scope only.
+    pub min_power: Option<u64>,
 }
+
+/// From the "ou-stake" publish (ADR 0001).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KeyVersionV6 {
+    encrypted_key: Vec<u8>,
+    created_at_ms: u64,
+    created_by: Address,
+    ou_epoch: Option<u64>,
+    sui_epoch: u64,
+    min_power: Option<u64>,
+}
+bcs_struct!(KeyVersionV6 {
+    encrypted_key,
+    created_at_ms,
+    created_by,
+    ou_epoch,
+    sui_epoch,
+    min_power
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct KeyVersionV5 {
@@ -139,17 +167,32 @@ bcs_struct!(KeyVersionV4 {
 });
 
 impl KeyVersion {
+    /// A `V5` thread's key is tried as v0.6, then v0.5. Each must consume
+    /// every byte, and v0.6 only appends fields, so neither reads as the
+    /// other.
     pub fn decode(layout: Layout, bytes: &[u8]) -> bcs::Result<Self> {
         Ok(match layout {
-            Layout::V5 => {
-                let k = KeyVersionV5::from_bcs(bytes)?;
-                Self {
+            Layout::V5 => match KeyVersionV6::from_bcs(bytes) {
+                Ok(k) => Self {
                     encrypted_key: k.encrypted_key,
                     created_at_ms: k.created_at_ms,
                     created_by: Some(k.created_by),
                     ou_epoch: k.ou_epoch,
+                    sui_epoch: Some(k.sui_epoch),
+                    min_power: k.min_power,
+                },
+                Err(e6) => {
+                    let k = KeyVersionV5::from_bcs(bytes).map_err(|_| e6)?;
+                    Self {
+                        encrypted_key: k.encrypted_key,
+                        created_at_ms: k.created_at_ms,
+                        created_by: Some(k.created_by),
+                        ou_epoch: k.ou_epoch,
+                        sui_epoch: None,
+                        min_power: None,
+                    }
                 }
-            }
+            },
             Layout::V4 => {
                 let k = KeyVersionV4::from_bcs(bytes)?;
                 Self {
@@ -157,6 +200,8 @@ impl KeyVersion {
                     created_at_ms: k.created_at_ms,
                     created_by: None,
                     ou_epoch: k.ou_epoch,
+                    sui_epoch: None,
+                    min_power: None,
                 }
             }
         })
@@ -540,6 +585,26 @@ mod tests {
 
     #[test]
     fn key_versions_by_layout() {
+        let k6 = KeyVersionV6 {
+            encrypted_key: vec![1, 2],
+            created_at_ms: 5,
+            created_by: [8; 32],
+            ou_epoch: None,
+            sui_epoch: 812,
+            min_power: Some(500),
+        };
+        let k = KeyVersion::decode(Layout::V5, &k6.to_bcs()).unwrap();
+        assert_eq!(
+            (k.created_by, k.ou_epoch, k.sui_epoch, k.min_power),
+            (Some([8; 32]), None, Some(812), Some(500))
+        );
+        let k6 = KeyVersionV6 {
+            min_power: None,
+            ..k6
+        };
+        let k = KeyVersion::decode(Layout::V5, &k6.to_bcs()).unwrap();
+        assert_eq!((k.sui_epoch, k.min_power), (Some(812), None));
+
         let k5 = KeyVersionV5 {
             encrypted_key: vec![1, 2],
             created_at_ms: 5,
@@ -548,8 +613,8 @@ mod tests {
         };
         let k = KeyVersion::decode(Layout::V5, &k5.to_bcs()).unwrap();
         assert_eq!(
-            (k.created_by, k.ou_epoch, k.has_key()),
-            (Some([8; 32]), Some(3), true)
+            (k.created_by, k.ou_epoch, k.has_key(), k.sui_epoch, k.min_power),
+            (Some([8; 32]), Some(3), true, None, None)
         );
         let k4 = KeyVersionV4 {
             encrypted_key: vec![],

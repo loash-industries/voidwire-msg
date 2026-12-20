@@ -59,6 +59,8 @@ export {
   ThreadLayout,
   MemberInfoLayout,
   KeyVersionLayout,
+  KeyVersionLayoutV5,
+  parseKeyVersion,
 } from './threads/sui.ts';
 export type { SuiThreadsOptions, TxExecutor, Deployment, SealServerConfig } from './threads/sui.ts';
 

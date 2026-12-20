@@ -1,8 +1,11 @@
 # Interface and localnet mock for Armature's `armature` package.
 #
-# `voidwire_msg` uses three things from Armature: the `ou::OU` type and the
-# `ou::is_governance_member` and `ou::encrypt_epoch` functions. This package
-# declares them with the same signatures and abilities as the real package.
+# `voidwire_msg` uses the `ou::OU` type and the `ou::is_governance_member`,
+# `ou::encrypt_epoch` and `ou::governance` functions, and for `ou-stake`
+# threads the staked accessors of `governance::GovernanceConfig`
+# (`is_staked`, `staked_coin`, `staked_scope`, `min_vote_power`,
+# `min_propose_bps`). This package declares them with the same signatures and
+# abilities as the real package.
 #
 # - On localnet it is published as is, and its extra `mock_*` functions let
 #   tests make OUs and change their boards.

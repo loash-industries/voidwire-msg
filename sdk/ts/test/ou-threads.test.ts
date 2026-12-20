@@ -70,6 +70,8 @@ function fakeClient(o: { threads: Record<string, FakeThread>; boards?: Record<st
         created_at_ms: BigInt(T0),
         created_by: ALICE,
         ou_epoch: o.recordedEpoch === undefined ? 3n : o.recordedEpoch,
+        sui_epoch: 1n,
+        min_power: null,
       }).toBytes();
       return { dynamicField: { value: { bcs: value } } };
     },

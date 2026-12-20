@@ -12,9 +12,12 @@
 # transaction, check a rotation whose Seal header names the wrong version is
 # refused and the right one accepted, and dry-run seal_approve for a member and
 # an outsider. Then the same for a "members-ou" thread with a mock OU attached,
-# whose board reads through seal_approve_members_ou, and read its dynamic fields
-# by name through GraphQL. Each step is also a working example of the PTB a
-# gateway or SDK sends.
+# whose board reads through seal_approve_members_ou. Then an "ou-stake" thread
+# of a mock stake-voting OU: stake through an account delegate and an OU
+# delegate, wait a Sui epoch for it to count, create the thread at the ID
+# derived from its name, dry-run both Seal routes and rotate. Last, read the
+# members-ou thread's dynamic fields by name through GraphQL. Each step is also
+# a working example of the PTB a gateway or SDK sends.
 set -euo pipefail
 
 RPC_URL="${SUI_RPC_URL:-http://sui:9000}"
@@ -147,7 +150,7 @@ rotate() {
     --gas-budget "$GAS_BUDGET" --json > "$WORK/rotate.json" 2>&1
 }
 rotate 1 "$(seal_ct 02000000)" && fail "a key for version 2 was stored as version 1"
-grep -q "thread::append_key' at instruction [0-9]* with code 8" "$WORK/rotate.json" \
+grep -q "thread::push_key' at instruction [0-9]* with code 8" "$WORK/rotate.json" \
   || { cat "$WORK/rotate.json" >&2; fail "wrong-version key refused, but not with EBadKeyCiphertext (8)"; }
 rotate 1 "$(seal_ct 01000000)" || { cat "$WORK/rotate.json" >&2; fail "rotate_key 1"; }
 ok "$WORK/rotate.json" "rotate_key 1"
@@ -221,6 +224,99 @@ KEY_ID="$KEY_ID2"; THREAD_SAVED="$THREAD"; THREAD="$THREAD2"
 seal "@$USER_ADDR" || fail "seal_approve refused the listed member of a members-ou thread"
 THREAD="$THREAD_SAVED"
 log "members-ou Seal: board member and listed member approved, outsider refused"
+
+# --- Thread, "ou-stake": a stake-voting OU's delegates (ADR 0001) ----------
+STAKING="$(field armature_staking_package_id)"
+PROPOSALS="$(field armature_proposals_package_id)"
+STAKING_REG="$(field staking_registry_id)"
+SUI_T='<0x2::sui::SUI>'
+created() { jq -r ".objectChanges[] | select(.objectType? // \"\" | test(\"$2\")) | .objectId" "$1"; }
+
+# A stake-voting OU in SUI: min_vote_power 100, min_propose_bps 1000 (10%).
+# The mock makes its staking scope its own ID.
+sui client ptb --move-call "$ARM::ou::mock_create_staked_for" "$SUI_T" 100u64 1000u16 \
+  --gas-budget "$GAS_BUDGET" --json > "$WORK/staked.json" || { cat "$WORK/staked.json" >&2; fail "staked OU"; }
+ok "$WORK/staked.json" "staked OU"
+STAKED_OU="$(created "$WORK/staked.json" '::ou::OU$')"
+
+# The scope's TotalStake, an account delegate for the user, and an OU
+# delegate that the board OU from above votes with.
+sui client ptb \
+  --move-call "$STAKING::staking::init_scope" "$SUI_T" "@$STAKING_REG" "@$STAKED_OU" \
+  --move-call "$STAKING::staking::register_delegate" "$SUI_T" "@$STAKING_REG" "@$STAKED_OU" \
+  --gas-budget "$GAS_BUDGET" --json > "$WORK/scope.json" || { cat "$WORK/scope.json" >&2; fail "staking scope"; }
+ok "$WORK/scope.json" "staking scope"
+TOTAL="$(created "$WORK/scope.json" '::staking::TotalStake<')"
+DELEGATE="$(created "$WORK/scope.json" '::staking::Delegate<')"
+sui client ptb \
+  --move-call "$PROPOSALS::delegation_ops::mock_register_ou_delegate" "$SUI_T" "@$STAKING_REG" "@$STAKED_OU" "@$OU" \
+  --gas-budget "$GAS_BUDGET" --json > "$WORK/oudel.json" || { cat "$WORK/oudel.json" >&2; fail "OU delegate"; }
+ok "$WORK/oudel.json" "OU delegate"
+OU_DELEGATE="$(created "$WORK/oudel.json" '::staking::Delegate<')"
+for v in TOTAL DELEGATE OU_DELEGATE; do
+  case "${!v}" in 0x*) ;; *) fail "could not read $v" ;; esac
+done
+
+sui client ptb \
+  --move-call "$STAKING::staking::mock_stake" "$SUI_T" "@$DELEGATE" "@$TOTAL" 600u64 \
+  --move-call "$STAKING::staking::mock_stake" "$SUI_T" "@$OU_DELEGATE" "@$TOTAL" 400u64 \
+  --gas-budget "$GAS_BUDGET" --json > "$WORK/stake.json" || { cat "$WORK/stake.json" >&2; fail "stake"; }
+ok "$WORK/stake.json" "stake"
+log "stake-voting OU $STAKED_OU: account delegate 600, OU delegate 400 voted by $OU"
+
+# Found by name: the ID is derived from ("ou-stake", OU ‖ u64_le(min_power), name).
+THREAD3="$(python3 -I "$(dirname "$0")/derive_thread_id.py" ou-stake "$ORIG" "$REGISTRY" "$STAKED_OU" 0 social)"
+# The StakeMember is built in the same PTB as the call that takes it.
+create_os() {  # $1: --dev-inspect --sender @addr, or nothing
+  # shellcheck disable=SC2086
+  sui client ptb $1 \
+    --move-call "$PKG::thread::stake_member" "$SUI_T" "@$STAKED_OU" "@$DELEGATE" --assign member \
+    --move-call "$PKG::thread::create_ou_stake" "$SUI_T" "@$REGISTRY" member "@$TOTAL" '"social"' 0u64 \
+      "$(seal_ct_for "$THREAD3" 00000000)" "@$CAP" @0x6 \
+    --gas-budget "$GAS_BUDGET" ${2:-} > "$WORK/create3.json" 2>&1 || true
+}
+# Stake counts from the next Sui epoch (a minute on this localnet).
+log "waiting for the next Sui epoch, when the stake counts"
+for i in $(seq 1 90); do
+  create_os "--dev-inspect --sender @$USER_ADDR"
+  head -1 "$WORK/create3.json" | grep -q "execution status: success" && break
+  [ "$i" = 90 ] && { cat "$WORK/create3.json" >&2; fail "the stake never counted"; }
+  sleep 2
+done
+create_os "" --json
+ok "$WORK/create3.json" "create_ou_stake"
+CREATED="$(created "$WORK/create3.json" '::thread::Thread$')"
+[ "$CREATED" = "$THREAD3" ] || fail "ou-stake thread $CREATED != derived $THREAD3"
+STAMP="$(jq -c '[.events[] | select(.type | endswith("::thread::KeyRotated"))][0].parsedJson' "$WORK/create3.json")"
+echo "$STAMP" | jq -e '(.key_version | tonumber) == 0 and (.min_power | tostring) == "100" and (.sui_epoch | tonumber) >= 1' >/dev/null \
+  || fail "KeyRotated for key 0: $STAMP"
+log "ou-stake thread $THREAD3 created at its derived ID, key 0 at threshold 100"
+
+KEY_ID3="$(key_id "$THREAD3" 00000000)"
+seal_os() {  # $1: sender, $2: delegate, $3: voting OU or nothing
+  if [ -n "${3:-}" ]; then
+    sui client ptb --dev-inspect --sender "$1" \
+      --move-call "$PKG::thread::seal_approve_ou_stake_via" "$SUI_T" "$KEY_ID3" "@$THREAD3" "@$STAKED_OU" "@$2" "@$3" \
+      > "$WORK/seal.txt" 2>&1 || true
+  else
+    sui client ptb --dev-inspect --sender "$1" \
+      --move-call "$PKG::thread::seal_approve_ou_stake" "$SUI_T" "$KEY_ID3" "@$THREAD3" "@$STAKED_OU" "@$2" \
+      > "$WORK/seal.txt" 2>&1 || true
+  fi
+  head -1 "$WORK/seal.txt" | grep -q "execution status: success"
+}
+seal_os "@$USER_ADDR" "$DELEGATE" || { cat "$WORK/seal.txt" >&2; fail "seal_approve_ou_stake refused the delegate's owner"; }
+seal_os "@$OUTSIDER" "$DELEGATE" && fail "seal_approve_ou_stake approved someone else's delegate"
+seal_os "@$BOARD" "$OU_DELEGATE" "$OU" || { cat "$WORK/seal.txt" >&2; fail "seal_approve_ou_stake_via refused the voter's board"; }
+seal_os "@$OUTSIDER" "$OU_DELEGATE" "$OU" && fail "seal_approve_ou_stake_via approved someone off the board"
+log "ou-stake Seal: delegate owner and voter's board approved, outsiders refused"
+
+sui client ptb \
+  --move-call "$PKG::thread::stake_member" "$SUI_T" "@$STAKED_OU" "@$DELEGATE" --assign member \
+  --move-call "$PKG::thread::rotate_key_ou_stake" "@$THREAD3" member 1u32 "$(seal_ct_for "$THREAD3" 01000000)" @0x6 \
+  --gas-budget "$GAS_BUDGET" --json > "$WORK/rotate3.json" || { cat "$WORK/rotate3.json" >&2; fail "rotate_key_ou_stake"; }
+ok "$WORK/rotate3.json" "rotate_key_ou_stake"
+log "rotate_key_ou_stake: key version 1 added"
 
 # --- GraphQL: the indexer sees the cap and the thread ---------------------
 GQL="${SUI_GRAPHQL_URL:-$(jq -r '.graphql_url // empty' "$D")}"

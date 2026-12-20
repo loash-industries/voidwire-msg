@@ -78,15 +78,47 @@ public fun mock_create_staked(ctx: &mut TxContext): ID {
     id
 }
 
+/// Create and share a stake-voting OU for coin `T`, with its own ID as its
+/// staking scope, as in the real package.
+public fun mock_create_staked_for<T>(
+    min_vote_power: u64,
+    min_propose_bps: u16,
+    ctx: &mut TxContext,
+): ID {
+    let ou = mock_new_staked<T>(min_vote_power, min_propose_bps, ctx);
+    let id = object::id(&ou);
+    transfer::share_object(ou);
+    id
+}
+
+/// A new stake-voting OU for coin `T`, unshared.
+public fun mock_new_staked<T>(min_vote_power: u64, min_propose_bps: u16, ctx: &mut TxContext): OU {
+    let id = object::new(ctx);
+    let governance = governance::new_staked(
+        type_name::with_defining_ids<T>(),
+        id.to_inner(),
+        min_vote_power,
+        min_propose_bps,
+    );
+    new_with(id, governance)
+}
+
+/// Change a stake-voting OU's `min_vote_power` and `min_propose_bps`, as a
+/// SetStakedParams vote does.
+public fun mock_set_staked_params(self: &mut OU, min_vote_power: u64, min_propose_bps: u16) {
+    self.governance.set_staked_params(min_vote_power, min_propose_bps);
+}
+
 /// A new OU. A staked one is governed by SUI stakes and has no board, so
 /// `is_governance_member` is false for everyone and `board` is ignored.
 public fun mock_new(board: vector<address>, staked: bool, ctx: &mut TxContext): OU {
+    if (staked) return mock_new_staked<SUI>(1, 1, ctx);
     let id = object::new(ctx);
-    let governance = if (staked) {
-        governance::new_staked(type_name::with_defining_ids<SUI>(), id.to_inner())
-    } else {
-        governance::new_board(board, ctx)
-    };
+    let governance = governance::new_board(board, ctx);
+    new_with(id, governance)
+}
+
+fun new_with(id: UID, governance: GovernanceConfig): OU {
     let none = object::id_from_address(@0x0);
     OU {
         id,
