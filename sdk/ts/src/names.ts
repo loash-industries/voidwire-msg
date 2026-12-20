@@ -11,7 +11,8 @@ export const AuthType = { SealSession: 'seal-session', Session: 'session', Walle
 export const Cipher = { Aes256Gcm: 'aes-256-gcm' } as const;
 export const Compression = { None: 'none', Zstd: 'zstd' } as const;
 export const FilterType = { Bloom: 'bloom' } as const;
-export const ThreadScope = { Members: 'members', Ou: 'ou', MembersOu: 'members-ou' } as const;
+/** `ou-stake` is ADR 0001's scope for stake-voting OUs. The package that creates such threads isn't published yet. */
+export const ThreadScope = { Members: 'members', Ou: 'ou', MembersOu: 'members-ou', OuStake: 'ou-stake' } as const;
 /** Dynamic fields later package versions add to Thread (registry, "Move dynamic field names"). Keyed by std::string::String. */
 export const ThreadField = { Ous: 'thread.ous', KeyOuEpochs: 'thread.key-ou-epochs' } as const;
 export const SessionKeyScheme = { Ed25519: 'ed25519' } as const;
