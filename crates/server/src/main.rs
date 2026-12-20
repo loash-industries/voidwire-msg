@@ -18,6 +18,7 @@ mod app;
 mod auth;
 mod config;
 mod db;
+mod epoch;
 mod error;
 mod feed;
 mod ingest;
@@ -28,6 +29,7 @@ mod observability;
 mod ous;
 mod proof;
 mod sealer;
+mod stake;
 mod stream;
 mod threads;
 

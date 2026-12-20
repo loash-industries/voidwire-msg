@@ -166,10 +166,14 @@ async fn info(State(app): State<AppState>) -> Json<Value> {
     let g = &c.raw.gateway;
     let l = &c.raw.limits;
     let ws = c.raw.http.public_url.replacen("http", "ws", 1);
-    // OU scopes need Armature's package to check boards.
+    // OU scopes need Armature's package to check boards, and `ou-stake`
+    // its staking packages too.
     let mut scopes = vec![known::SCOPE_MEMBERS];
     if app.threads.ous.enabled() {
         scopes.extend([known::SCOPE_OU, known::SCOPE_MEMBERS_OU]);
+    }
+    if app.threads.stake_enabled() {
+        scopes.push(known::SCOPE_OU_STAKE);
     }
     let mut v = json!({
         "protocol": voidwire_msg_protocol::PROTOCOL_NAME,
@@ -214,6 +218,7 @@ async fn info(State(app): State<AppState>) -> Json<Value> {
             "messages_per_minute_per_address": l.messages_per_minute_per_address,
             "messages_per_day_per_address": l.messages_per_day_per_address,
             "bytes_per_day_per_address": l.bytes_per_day_per_address.to_string(),
+            "messages_per_minute_per_thread": l.messages_per_minute_per_thread,
         },
         "unanchored": c.unanchored(),
     });
@@ -297,7 +302,9 @@ async fn get_chunk(
 
 /// Checks a reader's access to a thread for the live stream: membership,
 /// under the thread's scope. Reads are never refused for living on another
-/// gateway. History doesn't use it (`thread_messages`).
+/// gateway. History doesn't use it (`thread_messages`). A subscription names
+/// no route, so on an `ou-stake` thread a reader is checked through their
+/// own account delegate.
 pub async fn check_reader(app: &AppState, thread_id: &Address, who: &Address) -> ApiResult<()> {
     if app.cfg.unanchored() {
         return Ok(());
@@ -323,9 +330,10 @@ pub async fn check_reader(app: &AppState, thread_id: &Address, who: &Address) ->
         }
         if app
             .threads
-            .is_member(&t, who, fresh)
+            .not_member(&t, who, None, fresh)
             .await
             .map_err(ApiError::upstream)?
+            .is_none()
         {
             return Ok(());
         }

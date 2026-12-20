@@ -133,7 +133,7 @@ The gateway reads a `.env` file in the working directory at startup; [.env.examp
 
 | Variable | Overrides |
 |---|---|
-| `VOIDWIRE_MSG_DEPLOYMENT` | Path to a `deploy/<network>/deployment.json`. It fills in the package IDs, Walrus package, cap and GraphQL URL. `walrus_mock: true` selects localnet mode |
+| `VOIDWIRE_MSG_DEPLOYMENT` | Path to a `deploy/<network>/deployment.json`. It fills in the package IDs, Walrus package, cap and GraphQL URL, and Armature's packages and staking registry (below). `walrus_mock: true` selects localnet mode |
 | `VOIDWIRE_MSG_GATEWAY_ID` | `gateway.gateway_id` |
 | `VOIDWIRE_MSG_SEALER_KEY` | `sui.sealer_key_file`. Takes a `suiprivkey1…` key |
 | `VOIDWIRE_MSG_GRAPHQL_URL` | `sui.graphql_url` |
@@ -145,6 +145,19 @@ The gateway reads a `.env` file in the working directory at startup; [.env.examp
 | `LOG_LEVEL` | The log level when `RUST_LOG` is unset |
 | `LOG_PRETTY_PRINT` | `true` prints text logs instead of JSON lines |
 
+### Armature
+
+Thread scopes that rely on Armature OUs are accepted only when Armature's packages are configured. Each setting is in `[sui]`, and the deployment file fills in any that's empty from the field of the same name. None has its own environment variable.
+
+| Setting | Enables |
+|---|---|
+| `armature_package_id` | `ou` and `members-ou` threads: Armature's original package ID, whose `ou::OU` they name |
+| `armature_staking_package_id` | `ou-stake` threads (ADR 0001), with the two below and `armature_package_id`: `armature_staking`'s original package ID |
+| `armature_proposals_package_id` | `armature_proposals`'s original package ID. Its `delegation_ops::DelegationAuth` is the only issuer whose bound delegates admit an OU's board |
+| `staking_registry_id` | Armature's shared `StakingRegistry`, the parent of every delegate's and total's ID |
+
+Bound delegates came in an upgrade of each staking package, and a type an upgrade adds is named by that version's ID. So on the first `ou-stake` message the gateway asks GraphQL for the first version of `armature_staking` with `staking::is_bound` and of `armature_proposals` with `delegation_ops::is_ou_delegate`, the checks `move/scripts/publish-testnet.sh` makes.
+
 The gateway checks these settings at startup and refuses to start if one fails:
 
 - `walrus.mode` is `publisher` or `localnet`.
@@ -152,6 +165,8 @@ The gateway checks these settings at startup and refuses to start if one fails:
 - `message_retention` is at least 7 days after sealing, so a late resend still gets `duplicate`.
 - `feed_retention` covers `max_wait` plus one hour.
 - `renewal` is `none`, because renewal isn't built yet.
+- The three `ou-stake` settings are all set or all empty, and if set, so is `armature_package_id`.
+- `limits.messages_per_minute_per_thread` is at least 1.
 
 ## Spec coverage
 
@@ -172,9 +187,14 @@ The gateway checks these settings at startup and refuses to start if one fails:
   - Messages are packed into `p<n>` patches in the order they were accepted. A quilt is full at 24 MiB or 50,000 filter tags.
   - The layout is deterministic, and matches the TypeScript reference generator byte for byte.
 - **Expired blobs** are burned for their storage deposit.
-- **Thread scopes (6.1).** `members`, plus the Armature OU scopes `ou` and `members-ou` when `armature_package_id` is configured. Board membership is re-read every `sui.ou_refresh` (10 s by default), and open streams drop readers who have left.
-- **Keys.** A message under a stale key is refused with `stale_key`: after a member leaves, or when an OU's encryption epoch moves on.
-- **Quotas (7.7).** By default, each address may send 30 messages a minute, 500 a day and 5 MB a day.
+- **Thread scopes (6.1).** `members`, plus the Armature OU scopes `ou` and `members-ou` when `armature_package_id` is configured, and `ou-stake` when Armature's staking packages are too (see "Armature"). Board membership is re-read every `sui.ou_refresh` (10 s by default), and open streams drop readers who have left.
+- **`ou-stake` threads (ADR 0001).** A sender is a member through their account delegate, or, with a `via` extension naming it, through an OU delegate of Armature's `DelegationAuth` whose voting OU has them on its board. The delegate's weight for the current Sui epoch must reach the thread's threshold.
+  - Each delegate is read once per Sui epoch, since its weight for the epoch can't change, so a sender with no delegate, or one under the threshold, costs no read until the next epoch. An OU delegate's voter, the OU's `min_vote_power` and the voting OU's board are re-read every `sui.ou_refresh`.
+  - The per-minute limit is taken before the membership read, so a non-member's refused attempts count.
+  - The live stream checks a reader through their account delegate only: a subscription names no route.
+- **Keys.** A message under a stale key is refused with `stale_key`: after a member leaves, or when an OU's encryption epoch moves on. On an `ou-stake` thread any key version that isn't stale is accepted, not only the newest. A key there is stale when the scope's stake changed in a Sui epoch from the key's on, when the threshold changed, or after 7 Sui epochs, and is still accepted for 5 minutes after: from the start of the epoch for the first and last, and from when this gateway first read the new `min_vote_power` for the threshold. The scope's `TotalStake` is read once per Sui epoch.
+- **Sui epochs.** The current epoch and its start are read from GraphQL and kept until the epoch's estimated end, then read again every 5 seconds at most until the next epoch begins. zkLogin and `ou-stake` share the clock.
+- **Quotas (7.7).** By default, each address may send 30 messages a minute, 500 a day and 5 MB a day, and each thread takes 120 messages a minute from all its senders together (`limits.messages_per_minute_per_thread`). A board admitted by one stake multiplies the per-address quotas, so `ou-stake` threads need the per-thread one.
 - **URL proof.** `/v1/info` serves a proof, signed by the cap's owner, that the public URL belongs to the gateway. It's re-signed daily and withdrawn if the cap moves.
 - **Wallet schemes.** Ed25519 signatures are checked locally. secp256k1, secp256r1, passkey and multisig are checked through the full node. zkLogin, alone or in a multisig, is checked through the full node too, but only with `gateway.accept_zklogin = true`, which also lists `zklogin` in `/v1/info`. Otherwise it's refused as `unsupported`. A zkLogin delegation stays cached until the estimated end of the Sui epoch it was checked in, then is checked on every use until the node reports the next epoch. One that checked before and fails now is answered `expired` (ADR 0002).
 - **Database identity.** The database records which chain, gateway and package it belongs to, so it can't be pointed at the wrong ones.
@@ -186,6 +206,7 @@ The gateway checks these settings at startup and refuses to start if one fails:
 - the global `daily_budget` and API keys;
 - following other gateways' feeds, and NATS;
 - following Thread events (thread data is cached for `sui.thread_cache` instead);
+- following `StakedParamsUpdated`: the threshold rule's grace runs from when the gateway reads the new value, at most `sui.ou_refresh` late while the OU is in use;
 - Postgres TLS;
 - the conformance suite.
 
@@ -202,6 +223,8 @@ The gateway checks these settings at startup and refuses to start if one fails:
 | `src/auth.rs` | Delegations, envelope signatures and `Quilt-Auth` |
 | `src/threads.rs` | Thread cache, scopes and membership |
 | `src/ous.rs` | Armature OU cache: boards and encryption epochs |
+| `src/stake.rs` | `ou-stake` threads: membership through delegates, the stale-key rules and their caches |
+| `src/epoch.rs` | The current Sui epoch and its start |
 | `src/limits.rs` | Quotas |
 | `src/proof.rs` | The URL proof |
 | `src/db.rs` | Pool and migrations |

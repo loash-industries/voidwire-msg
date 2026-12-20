@@ -3,6 +3,7 @@
 use crate::auth::Verifier;
 use crate::config::Settings;
 use crate::db::Db;
+use crate::epoch::EpochClock;
 use crate::feed::Hub;
 use crate::limits::RateLimiter;
 use crate::metrics::Metrics;
@@ -36,6 +37,7 @@ impl App {
     pub fn new(cfg: Settings) -> Self {
         let sui = Sui::new(cfg.raw.sui.graphql_url.clone());
         let check_package = !(cfg.unanchored() && cfg.original_package_id == [0; 32]);
+        let epochs = Arc::new(EpochClock::new(sui.clone()));
         Self {
             db: Db::new(&cfg.database_url, cfg.raw.database.pool_size),
             threads: ThreadCache::new(
@@ -43,6 +45,9 @@ impl App {
                 cfg.original_package_id,
                 cfg.thread_cache,
                 crate::ous::OuCache::new(sui.clone(), cfg.armature_package_id, cfg.ou_refresh),
+                epochs.clone(),
+                cfg.staking
+                    .map(|p| (p, crate::stake::OuStake::new(cfg.ou_refresh))),
             ),
             verifier: Verifier::new(
                 sui.clone(),
@@ -50,11 +55,13 @@ impl App {
                 check_package,
                 cfg.clock_skew.as_millis() as u64,
                 cfg.raw.gateway.accept_zklogin,
+                epochs,
             ),
             limiter: RateLimiter::new(
                 cfg.raw.limits.messages_per_minute_per_address,
                 cfg.raw.limits.messages_per_day_per_address,
                 cfg.raw.limits.bytes_per_day_per_address,
+                cfg.raw.limits.messages_per_minute_per_thread,
             ),
             metrics: Metrics::default(),
             hub: Hub::new(),

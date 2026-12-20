@@ -8,10 +8,10 @@
 //! the epoch ends. After that it's checked on every use, with the epoch read
 //! in the same query, until the node reports the next epoch (ADR 0002).
 
+use crate::epoch::EpochClock;
 use crate::error::ApiError;
 use std::collections::HashMap;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
 use voidwire_msg_chain::graphql::LiveCheck;
 use voidwire_msg_chain::graphql::Sui;
 use voidwire_msg_chain::verify;
@@ -29,8 +29,6 @@ use voidwire_msg_protocol::{
 const MAX_SESSION_MS: u64 = 7 * 86_400_000;
 /// Request auth window (spec 7.2).
 pub const REQUEST_WINDOW_MS: u64 = 60_000;
-/// How long the Sui epoch length is kept before it's read again.
-const EPOCH_LEN_FRESH: Duration = Duration::from_secs(3600);
 
 /// A zkLogin delegation this gateway accepted: the epoch it checked it in,
 /// and that epoch's estimated end (its start plus the epoch length). Sui
@@ -86,7 +84,7 @@ pub struct Verifier {
     clock_skew_ms: u64,
     accept_zklogin: bool,
     cache: Mutex<HashMap<Digest, Verified>>,
-    epoch_len: Mutex<Option<(u64, Instant)>>,
+    epochs: Arc<EpochClock>,
 }
 
 fn wallet_error(e: voidwire_msg_chain::Error) -> ApiError {
@@ -103,6 +101,7 @@ impl Verifier {
         check_package: bool,
         clock_skew_ms: u64,
         accept_zklogin: bool,
+        epochs: Arc<EpochClock>,
     ) -> Self {
         Self {
             sui,
@@ -111,24 +110,13 @@ impl Verifier {
             clock_skew_ms,
             accept_zklogin,
             cache: Mutex::default(),
-            epoch_len: Mutex::default(),
+            epochs,
         }
     }
 
     /// The length of a Sui epoch, read at most hourly.
     async fn epoch_len_ms(&self) -> Result<u64, ApiError> {
-        if let Some((l, at)) = *self.epoch_len.lock().unwrap() {
-            if at.elapsed() < EPOCH_LEN_FRESH {
-                return Ok(l);
-            }
-        }
-        let l = self
-            .sui
-            .epoch_duration_ms()
-            .await
-            .map_err(ApiError::upstream)?;
-        *self.epoch_len.lock().unwrap() = Some((l, Instant::now()));
-        Ok(l)
+        self.epochs.epoch_len_ms().await.map_err(ApiError::upstream)
     }
 
     /// Whether a wallet signature is zkLogin, alone or in a multisig.
