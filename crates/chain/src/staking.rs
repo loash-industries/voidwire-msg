@@ -359,6 +359,96 @@ fn expect_type(id: &Address, got: &str, want: &str) -> Result<(), Error> {
     )))
 }
 
+impl StakingIds {
+    /// The IDs for `armature_staking` at original ID `package` and
+    /// `armature_proposals` at original ID `proposals`, with the shared
+    /// `StakingRegistry` `registry`.
+    ///
+    /// Bound delegates came in an upgrade of each package (Armature PR 236),
+    /// and a type an upgrade adds carries the ID of that version (spec 6). So
+    /// `BindingKey` is found as the first version of `armature_staking` with
+    /// `staking::is_bound`, and `DelegationAuth` as the first version of
+    /// `armature_proposals` with `delegation_ops::is_ou_delegate`: the checks
+    /// `move/scripts/publish-testnet.sh` makes. A package published with them
+    /// from the start, such as a localnet mock, is its own first version.
+    pub async fn resolve(
+        sui: &Sui,
+        package: &Address,
+        proposals: &Address,
+        registry: &Address,
+    ) -> Result<Self, Error> {
+        let missing = |what: &str, id: &Address| {
+            Error::NotFound(format!(
+                "no version of {} has {what}: the ou-stake scope needs Armature's bound delegates (PR 236)",
+                hex0x(id)
+            ))
+        };
+        let bound_package = first_version_with(sui, package, "staking", "is_bound")
+            .await?
+            .ok_or_else(|| missing("staking::is_bound", package))?;
+        let auth = first_version_with(sui, proposals, "delegation_ops", "is_ou_delegate")
+            .await?
+            .ok_or_else(|| missing("delegation_ops::is_ou_delegate", proposals))?;
+        Ok(Self {
+            package: *package,
+            registry: *registry,
+            bound_package,
+            delegation_auth: format!("{}::delegation_ops::DelegationAuth", hex0x(&auth)),
+        })
+    }
+}
+
+/// The ID of the first version of the package at original ID `original`
+/// that has `module::function`, or `None` if none has.
+pub async fn first_version_with(
+    sui: &Sui,
+    original: &Address,
+    module: &str,
+    function: &str,
+) -> Result<Option<Address>, Error> {
+    let q = "query($a: SuiAddress!, $m: String!, $f: String!, $c: String) { \
+             packageVersions(address: $a, first: 50, after: $c) { pageInfo { hasNextPage endCursor } \
+             nodes { address version module(name: $m) { function(name: $f) { name } } } } }";
+    let mut nodes = Vec::new();
+    let mut cursor: Option<String> = None;
+    // A package has a handful of versions; 20 pages is far more than enough.
+    for _ in 0..20 {
+        let d = sui
+            .query(
+                q,
+                serde_json::json!({ "a": hex0x(original), "m": module, "f": function, "c": cursor }),
+            )
+            .await?;
+        let page = &d["packageVersions"];
+        nodes.extend(page["nodes"].as_array().into_iter().flatten().cloned());
+        cursor = page["pageInfo"]["endCursor"].as_str().map(str::to_string);
+        if page["pageInfo"]["hasNextPage"].as_bool() != Some(true) || cursor.is_none() {
+            break;
+        }
+    }
+    earliest_with(&nodes)
+}
+
+/// Of `packageVersions` nodes, the address of the lowest version whose
+/// `module.function` is there.
+fn earliest_with(nodes: &[Value]) -> Result<Option<Address>, Error> {
+    let mut best: Option<(u64, Address)> = None;
+    for n in nodes {
+        if n["module"]["function"].is_null() {
+            continue;
+        }
+        let version = num(&n["version"]).ok_or_else(|| Error::Decode("package version".into()))?;
+        let address = n["address"]
+            .as_str()
+            .and_then(|a| parse_address(a).ok())
+            .ok_or_else(|| Error::Decode("package address".into()))?;
+        if best.is_none_or(|(v, _)| version < v) {
+            best = Some((version, address));
+        }
+    }
+    Ok(best.map(|(_, a)| a))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -565,6 +655,59 @@ mod tests {
                 threshold: 101
             })
         );
+    }
+
+    #[test]
+    fn the_version_that_added_a_function() {
+        // As GraphQL lists versions: `module` or `function` is null where
+        // that version doesn't have it.
+        let v = |version: u64, addr: &str, has: Option<bool>| {
+            let module = match has {
+                None => Value::Null,
+                Some(false) => json!({ "function": null }),
+                Some(true) => json!({ "function": { "name": "is_bound" } }),
+            };
+            json!({ "address": addr, "version": version, "module": module })
+        };
+        let nodes = [
+            v(3, "0x3", Some(true)),
+            v(1, "0x1", None),
+            v(2, "0x2", Some(true)),
+            v(4, "0x4", Some(false)),
+        ];
+        assert_eq!(earliest_with(&nodes).unwrap(), Some(a("0x2")));
+        assert_eq!(earliest_with(&nodes[1..2]).unwrap(), None);
+        assert_eq!(earliest_with(&[]).unwrap(), None);
+        // A localnet mock, published once with the function.
+        assert_eq!(
+            earliest_with(&[v(1, "0x1", Some(true))]).unwrap(),
+            Some(a("0x1"))
+        );
+        assert!(earliest_with(&[json!({ "version": 1, "module": { "function": {} } })]).is_err());
+    }
+
+    /// `armature_staking` and `armature_proposals` on Armature's `live`
+    /// testnet environment, as `move/mocks/*/Published.toml` name them: v2
+    /// of each added bound delegates.
+    #[tokio::test]
+    #[ignore]
+    async fn testnet_resolves_the_bound_delegate_versions() {
+        let sui = Sui::new(crate::graphql::TESTNET_GRAPHQL);
+        let staking = a("0xdaadaa80a26f772cb0fb9d8ed8ecc1562b70f3382840e8909bb065acba7c8ed7");
+        let proposals = a("0xab440115e2c3653d89260fd80d02591200c8cec5eb835a839cc623e982dc735b");
+        let registry = a("0xfadf4c08a29b1b9c520f48fb5f856f557bf31e1869e54f4885bbeb2ffae71a34");
+        let ids = StakingIds::resolve(&sui, &staking, &proposals, &registry)
+            .await
+            .unwrap();
+        assert_eq!(
+            hex0x(&ids.bound_package),
+            "0xc3ff3cb948c77708ad260a950ab185944a9187f9868e5bf2e82eaaaa45f887c3"
+        );
+        assert_eq!(
+            ids.delegation_auth,
+            "0xbfbc37ad6f1f7c4aee77e9f55f5b62cd4f158ca11cb4bd761a2b27a8ddb8d776::delegation_ops::DelegationAuth"
+        );
+        assert_eq!((ids.package, ids.registry), (staking, registry));
     }
 
     /// Reads the objects above from the public testnet endpoint:

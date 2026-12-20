@@ -573,7 +573,35 @@ pub struct LiveCheck {
     pub epoch_start_ms: u64,
 }
 
+/// A Sui epoch and when it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SuiEpoch {
+    pub id: u64,
+    pub start_ms: u64,
+}
+
+/// `{ epochId startTimestamp }` of a GraphQL `Epoch`.
+fn sui_epoch(epoch: &Value) -> Result<SuiEpoch, Error> {
+    Ok(SuiEpoch {
+        id: epoch["epochId"]
+            .as_u64()
+            .ok_or_else(|| Error::Decode("epochId".into()))?,
+        start_ms: epoch["startTimestamp"]
+            .as_str()
+            .and_then(parse_datetime_ms)
+            .ok_or_else(|| Error::Decode("startTimestamp".into()))?,
+    })
+}
+
 impl Sui {
+    /// The current Sui epoch and its start, as the node sees them.
+    pub async fn current_epoch(&self) -> Result<SuiEpoch, Error> {
+        let d = self
+            .query("{ epoch { epochId startTimestamp } }", json!({}))
+            .await?;
+        sui_epoch(&d["epoch"])
+    }
+
     /// The length of a Sui epoch, from the system state's parameters.
     pub async fn epoch_duration_ms(&self) -> Result<u64, Error> {
         let d = self
@@ -615,20 +643,13 @@ impl Sui {
         {
             return Err(Error::GraphQl((*e).to_string()));
         }
-        let epoch = &resp["data"]["epoch"];
-        let id = epoch["epochId"]
-            .as_u64()
-            .ok_or_else(|| Error::Decode("epochId".into()))?;
-        let start = epoch["startTimestamp"]
-            .as_str()
-            .and_then(parse_datetime_ms)
-            .ok_or_else(|| Error::Decode("startTimestamp".into()))?;
+        let epoch = sui_epoch(&resp["data"]["epoch"])?;
         let valid =
             errors.is_empty() && resp["data"]["verifySignature"]["success"].as_bool() == Some(true);
         Ok(LiveCheck {
             valid,
-            epoch: id,
-            epoch_start_ms: start,
+            epoch: epoch.id,
+            epoch_start_ms: epoch.start_ms,
         })
     }
 }
@@ -691,6 +712,14 @@ mod tests {
         assert!(!bad.valid);
         assert_eq!(bad.epoch, ok.epoch);
         assert_eq!(sui.epoch_duration_ms().await.unwrap(), 86_400_000);
+        let now = sui.current_epoch().await.unwrap();
+        assert_eq!(
+            now,
+            SuiEpoch {
+                id: ok.epoch,
+                start_ms: ok.epoch_start_ms
+            }
+        );
     }
 
     #[tokio::test]
