@@ -2,11 +2,11 @@
 //
 // This file is the part that needs no network: the scope's `scope_data`, the
 // key a thread's ID is derived from, the `via` extension, delegate weights as
-// Armature's `power_at` reads them, and the rules that make a key stale. It
-// mirrors `crates/protocol/src/ou_stake.rs` and shares its test vectors.
+// Armature's `power_at` reads them, the rules that make a key stale, and the
+// BCS layouts of the Armature objects the scope reads. It mirrors
+// `crates/protocol/src/ou_stake.rs` and shares its test vectors.
 //
-// The package that creates `ou-stake` threads isn't published yet, so nothing
-// here reads a Thread: a caller passes in what it read from chain.
+// Nothing here reads the chain: `sui.ts` reads the objects and passes them in.
 
 import { bcs } from '@mysten/sui/bcs';
 import { deriveObjectID } from '@mysten/sui/utils';
@@ -88,6 +88,78 @@ export function totalStakeId(ids: StakingIds, coin: string, scope: string): stri
 export function delegateId(ids: StakingIds, coin: string, scope: string, owner: string): string {
   const key = bcs.struct('DelegateKey', { scope: bcs.Address, owner: bcs.Address }).serialize({ scope: normalizeId(scope), owner: normalizeId(owner) }).toBytes();
   return normalizeId(deriveObjectID(normalizeId(ids.registry), `${normalizeId(ids.package)}::staking::DelegateKey<${canonType(coin)}>`, key));
+}
+
+const CheckpointLayout = bcs.struct('Checkpoint', { epoch: bcs.u64(), power: bcs.u64() });
+/** `staking::Delegate<T>`'s fields. A bound delegate's `owner` is a hash no account can equal. */
+export const DelegateLayout = bcs.struct('Delegate', { id: bcs.Address, scope: bcs.Address, owner: bcs.Address, power: bcs.u64(), history: bcs.vector(CheckpointLayout) });
+/** `staking::TotalStake<T>`'s fields. Its history has an entry for every Sui epoch in which the scope's stake changed. */
+export const TotalStakeLayout = bcs.struct('TotalStake', { id: bcs.Address, scope: bcs.Address, power: bcs.u64(), history: bcs.vector(CheckpointLayout) });
+/** `staking::Binding`, a bound delegate's dynamic field under `BindingKey`: who registered it, for whom, and who votes with it now. */
+export const BindingLayout = bcs.struct('Binding', { issuer: bcs.struct('TypeName', { name: bcs.string() }), principal: bcs.Address, voter: bcs.Address });
+
+/**
+ * The start of an Armature `ou::OU`: its ID, status and `governance`, as
+ * Armature's testnet package (0x32b1…) and `move/mocks/armature` lay them out.
+ * The fields after `governance` aren't read, so ones Armature adds there
+ * don't matter.
+ */
+export const OuHeadLayout = bcs.struct('OuHead', {
+  id: bcs.Address,
+  status: bcs.enum('OUStatus', { Active: null, Migrating: bcs.struct('Migrating', { successor_ou_id: bcs.Address }) }),
+  governance: bcs.enum('GovernanceConfig', {
+    Board: bcs.struct('Board', { members: bcs.struct('Table', { id: bcs.Address, size: bcs.u64() }), member_count: bcs.u64(), roster_version: bcs.u64() }),
+    Staked: bcs.struct('Staked', {
+      coin: bcs.struct('TypeName', { name: bcs.string() }),
+      scope: bcs.Address,
+      min_quorum: bcs.u64(),
+      min_vote_power: bcs.u64(),
+      min_propose_bps: bcs.u16(),
+      executors: bcs.vector(bcs.Address),
+    }),
+  }),
+});
+
+/** A stake-voting OU's parameters: what an `ou-stake` thread reads from its `governance`. */
+export type StakedOu = {
+  ou: string;
+  /** The staking coin `T`, as `canonType` writes it. */
+  coin: string;
+  /** The OU's staking scope: its own ID, unless it took a predecessor's. */
+  scope: string;
+  /** Least weight that may vote. A thread's threshold is at least this. */
+  minVotePower: bigint;
+  /** Least share of the scope's total, in basis points, that may propose: the bar to create or move a thread. */
+  minProposeBps: bigint;
+};
+
+/** A stake-voting OU's parameters from the OU object's BCS content, or undefined if a board governs it. */
+export function parseStakedOu(content: Uint8Array): StakedOu | undefined {
+  const o = OuHeadLayout.parse(content);
+  const g = o.governance;
+  if (g.$kind !== 'Staked') return undefined;
+  return {
+    ou: normalizeId(o.id),
+    coin: canonType(g.Staked.coin.name),
+    scope: normalizeId(g.Staked.scope),
+    minVotePower: BigInt(g.Staked.min_vote_power),
+    minProposeBps: BigInt(g.Staked.min_propose_bps),
+  };
+}
+
+/** What this scope reads of a `Delegate` or a `TotalStake`. */
+export type StakeObject = { id: string; scope: string; owner?: string; history: Checkpoint[] };
+
+const checkpoints = (h: { epoch: string | number | bigint; power: string | number | bigint }[]): Checkpoint[] => h.map((c) => ({ epoch: BigInt(c.epoch), power: BigInt(c.power) }));
+
+export function parseDelegate(content: Uint8Array): StakeObject {
+  const d = DelegateLayout.parse(content);
+  return { id: normalizeId(d.id), scope: normalizeId(d.scope), owner: normalizeId(d.owner), history: checkpoints(d.history) };
+}
+
+export function parseTotalStake(content: Uint8Array): StakeObject {
+  const t = TotalStakeLayout.parse(content);
+  return { id: normalizeId(t.id), scope: normalizeId(t.scope), history: checkpoints(t.history) };
 }
 
 // ---------- the `via` extension ----------

@@ -38,7 +38,25 @@ export { GatewayStream } from './gateway/stream.ts';
 export type { StreamState, MessageFrame, SealedFrame, ThreadFrame } from './gateway/stream.ts';
 
 export { NoAccessError, attachedOus, homeGateway, latestKeyVersion, memberAt } from './threads/types.ts';
-export type { ThreadInfo, ThreadBackend, ThreadSource, KeyProvider, ThreadAdmin, Membership, MemberPeriod, CreateThreadInput, GatewayTerm, OuAttachment, OuCheck, ListedMember } from './threads/types.ts';
+export type {
+  ThreadInfo,
+  ThreadBackend,
+  ThreadSource,
+  KeyProvider,
+  ThreadAdmin,
+  Membership,
+  MemberPeriod,
+  CreateThreadInput,
+  GatewayTerm,
+  OuAttachment,
+  OuCheck,
+  ListedMember,
+  OuStakeRoute,
+  OuStakeStanding,
+  SenderCheck,
+  SenderCheckInput,
+  SendPlan,
+} from './threads/types.ts';
 export { DevThreadRegistry, memoryStore } from './threads/dev.ts';
 export type { KeyValueStore } from './threads/dev.ts';
 export {
@@ -56,6 +74,7 @@ export {
   ARMATURE,
   MoveAbortError,
   BadKeyError,
+  BelowProposerWeightError,
   ThreadLayout,
   ThreadShellLayout,
   ThreadV1Layout,
@@ -89,8 +108,15 @@ export {
   gteBps,
   keyStaleness,
   inStaleGrace,
+  DelegateLayout,
+  TotalStakeLayout,
+  BindingLayout,
+  OuHeadLayout,
+  parseStakedOu,
+  parseDelegate,
+  parseTotalStake,
 } from './threads/ou-stake.ts';
-export type { StakingIds, Checkpoint, KeyStamp, Stale, GraceClock } from './threads/ou-stake.ts';
+export type { StakingIds, Checkpoint, KeyStamp, Stale, GraceClock, StakedOu, StakeObject } from './threads/ou-stake.ts';
 
 export type { FileInput } from './attachments.ts';
 export { prepareAttachments, decryptAttachment, AttachmentIntegrityError } from './attachments.ts';

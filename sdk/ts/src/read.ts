@@ -9,10 +9,11 @@ import type { SuiHistory } from './zklogin.ts';
 import { asBytes, type Bytes, equalBytes, fromB64url, idBytes, normalizeId, toB64url, toHex } from './bytes.ts';
 import { decodeContent, decodeText, type AttachmentRefValue, type Principal } from './content.ts';
 import { type ChunkInfoValue, envelopeVersion, openEnvelope, parseEnvelope, parseEnvelopePrefix, type ParsedEnvelope, UnsupportedEnvelopeError } from './envelope.ts';
-import { ContentKind, ENVELOPE_VERSION, Limits, TEXT_VERSION } from './names.ts';
+import { ContentKind, ENVELOPE_VERSION, Limits, TEXT_VERSION, ThreadScope } from './names.ts';
 import { formatPosition } from './position.ts';
 import { decodePack, decodeStoredMessage, type Slot } from './record.ts';
-import { type KeyProvider, memberAt, type Membership, NoAccessError, type ThreadInfo, type ThreadSource } from './threads/types.ts';
+import { EXT_VIA, UnsupportedViaError, viaOf } from './threads/ou-stake.ts';
+import { type KeyProvider, memberAt, type Membership, NoAccessError, type SenderCheck, type ThreadInfo, type ThreadSource } from './threads/types.ts';
 import type { ZstdCodec } from './zstd.ts';
 
 export type AttachmentInfo = { index: number; name: string; mime: string; size: number };
@@ -236,16 +237,46 @@ export async function readMessageRecord(record: Uint8Array | string, meta: SealM
   // Otherwise the delegation must also still have been valid at the effective time (5.2, 5.5).
   checks.signature = !auth.ok || (auth.expiresAtMs !== undefined && effectiveAtMs >= auth.expiresAtMs) ? 'unverified' : 'valid';
 
-  // Membership at the effective time, from the periods the Thread object keeps (8.2).
-  const m = await (ctx.membership ?? ctx.source.membership)(ctx.thread, msg.sender).catch((err): Membership => ({ status: 'unknown', reason: String(err) }));
-  // On a `members-ou` thread, a sender not on an attached OU's board now may have been then: unverified, not non-member (6.1).
-  checks.membership =
-    m.status === 'unknown' ? 'unverified'
-    : memberAt(m.periods, effectiveAtMs) ? 'member'
-    : m.uncertain && memberAt(m.uncertain, effectiveAtMs) ? 'unverified'
-    : 'non-member';
+  // On an `ou-stake` thread, `via` names the sender's route, and it's checked through that route only (ADR 0001, Decision 5).
+  const ouStake = ctx.thread.scope === ThreadScope.OuStake;
+  let via: string | undefined;
+  let badVia: MessageBody | undefined;
+  if (ouStake) {
+    try {
+      via = viaOf(e.ext);
+    } catch (err) {
+      // `via` is critical: a route this reader can't follow leaves the sender unchecked.
+      badVia = err instanceof UnsupportedViaError ? { type: 'unsupported', reason: `${(err as Error).message}. Update the app.` } : { type: 'invalid', reason: (err as Error).message };
+    }
+  }
 
-  if (e.ext.some((x) => x.critical)) {
+  if (ouStake && ctx.source.checkSender) {
+    // Membership is per Sui epoch: the weight at the end of the epoch before the message's, against
+    // the threshold its key version records (ADR 0001, "Checking a sender at a past time").
+    const check = ctx.source.checkSender.bind(ctx.source);
+    const c: SenderCheck = badVia
+      ? { status: 'unverified' }
+      : await (async () => {
+          const epoch = await ctx.history?.epochAt(effectiveAtMs).catch(() => undefined);
+          return check(ctx.thread, msg.sender, { atMs: effectiveAtMs, epoch, keyVersion: e.key_version, via });
+        })().catch((err): SenderCheck => ({ status: 'unverified', reason: String(err) }));
+    checks.membership = c.status;
+  } else {
+    // Membership at the effective time, from the periods the Thread object keeps (8.2).
+    const m = await (ctx.membership ?? ctx.source.membership)(ctx.thread, msg.sender).catch((err): Membership => ({ status: 'unknown', reason: String(err) }));
+    // On a `members-ou` thread, a sender not on an attached OU's board now may have been then: unverified, not non-member (6.1).
+    checks.membership =
+      m.status === 'unknown' ? 'unverified'
+      : memberAt(m.periods, effectiveAtMs) ? 'member'
+      : m.uncertain && memberAt(m.uncertain, effectiveAtMs) ? 'unverified'
+      : 'non-member';
+  }
+
+  if (badVia) {
+    msg.body = badVia;
+    return msg;
+  }
+  if (e.ext.some((x) => x.critical && !(ouStake && x.name === EXT_VIA))) {
     msg.body = { type: 'unsupported', reason: 'critical header extension. Update the app.' };
     return msg;
   }
