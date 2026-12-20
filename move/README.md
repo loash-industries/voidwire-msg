@@ -130,8 +130,8 @@ volumes:
 | `gateway_cap_id` | Minted for `sealer_address`, whose key is in `sealer.key` (`suiprivkey1…`) | `null` until a gateway operator mints one |
 | `walrus_package_id` | The mock's ID | Walrus's original ID, `0xd84704c1…0c66`, which `Blob`'s type uses |
 | `armature_package_id` | The mock's ID | `0x32b1f98d…9a32` |
-| `armature_staking_package_id`, `armature_proposals_package_id` | The mocks' IDs | Absent until the `ou-stake` publish |
-| `staking_registry_id` | The staking mock's shared `StakingRegistry`, the parent of every delegate's and total's ID | Absent until the `ou-stake` publish |
+| `armature_staking_package_id`, `armature_proposals_package_id` | The mocks' IDs | The original IDs in `mocks/armature_staking/Published.toml` and `mocks/armature_proposals/Published.toml`, `0xdaadaa80…8ed7` and `0xab440115…735b`. Absent until the `ou-stake` publish |
+| `staking_registry_id` | The staking mock's shared `StakingRegistry`, the parent of every delegate's and total's ID | The `live` `StakingRegistry`, `0xfadf4c08…1a34`. Absent until the `ou-stake` publish |
 | `walrus_mock`, `armature_mock` | `true` | `false` |
 | `seal` | `null`, since no Seal servers run on localnet | `{ key_servers: [two Mysten testnet servers], threshold: 2 }`, as spec 5.4 sets |
 
