@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use voidwire_msg_protocol::encoding::{b64url, from_b64url, hex0x};
 use voidwire_msg_protocol::hash::{blake2b256, chunk_digest};
 use voidwire_msg_protocol::names::{is_valid_name, known};
+use voidwire_msg_protocol::ou_stake::{via_of, ViaError, EXT_VIA};
 use voidwire_msg_protocol::record::{decode_record, message_record, Body};
 use voidwire_msg_protocol::{
     subjects, Address, Digest, EnvelopeBytes, EnvelopeError, MsgId, Position, StoredMessage,
@@ -112,8 +113,9 @@ fn split_body<'a>(headers: &HeaderMap, body: &'a [u8]) -> ApiResult<(&'a [u8], V
     }
 }
 
-/// Step 1: what this gateway accepts (spec 5.2).
-fn check_header(e: &voidwire_msg_protocol::Envelope) -> ApiResult<()> {
+/// Step 1: what this gateway accepts (spec 5.2). `via_ok`: the critical
+/// `via` extension is understood, because `ou-stake` threads are checked.
+fn check_header(e: &voidwire_msg_protocol::Envelope, via_ok: bool) -> ApiResult<()> {
     let name = |what: &str, s: &str| -> ApiResult<()> {
         if is_valid_name(s) {
             Ok(())
@@ -149,7 +151,7 @@ fn check_header(e: &voidwire_msg_protocol::Envelope) -> ApiResult<()> {
     }
     for x in &e.ext {
         name("extension", &x.name)?;
-        if x.critical {
+        if x.critical && !(via_ok && x.name == EXT_VIA) {
             return Err(ApiError::unsupported(format!(
                 "critical extension {:?}",
                 x.name
@@ -215,6 +217,15 @@ fn duplicate(msg_id: &MsgId, sender: &Address, x: Existing) -> ApiError {
     e
 }
 
+/// The thread checks' outcome: the term, the message's filter tags, and
+/// whether the sender's per-minute limit was already taken (on an
+/// `ou-stake` thread, before the membership read).
+struct ThreadChecked {
+    term: u32,
+    tags: Vec<Digest>,
+    burst_taken: bool,
+}
+
 /// Steps 6, 7 and 8 against the Thread object and its OUs. Returns the
 /// term and the message's filter tags (spec 5.7). A negative answer is
 /// re-read once from Sui, the thread and its OUs, so a member added or a
@@ -224,17 +235,20 @@ fn duplicate(msg_id: &MsgId, sender: &Address, x: Existing) -> ApiError {
 async fn check_thread(
     app: &AppState,
     env: &voidwire_msg_protocol::Envelope,
+    via: Option<&Address>,
     now: u64,
-) -> ApiResult<(u32, Vec<Digest>)> {
+) -> ApiResult<ThreadChecked> {
     if app.cfg.unanchored() {
-        return Ok((
-            0,
-            vec![
+        return Ok(ThreadChecked {
+            term: 0,
+            tags: vec![
                 voidwire_msg_protocol::hash::thread_tag(&env.thread_id),
                 voidwire_msg_protocol::hash::address_tag(&env.sender),
             ],
-        ));
+            burst_taken: false,
+        });
     }
+    let mut burst_taken = false;
     let mut fresh = false;
     let mut waits = [500, 1000, 1500].into_iter();
     loop {
@@ -244,7 +258,8 @@ async fn check_thread(
             app.threads.get(&env.thread_id).await
         }
         .map_err(ApiError::upstream)?;
-        let outcome = thread_outcome(app, view.as_deref(), env, now, fresh).await;
+        let outcome =
+            thread_outcome(app, view.as_deref(), env, via, now, fresh, &mut burst_taken).await;
         // The sender uses the key version after the newest one we see: they
         // just rotated, and GraphQL's index hasn't caught up with the chain.
         let ahead = view
@@ -261,7 +276,11 @@ async fn check_thread(
             Err(e) => return Err(e),
             Ok(()) => {
                 let v = view.expect("checked");
-                return Ok((v.term, v.tags(&env.sender)));
+                return Ok(ThreadChecked {
+                    term: v.term,
+                    tags: v.tags(&env.sender),
+                    burst_taken,
+                });
             }
         }
     }
@@ -271,8 +290,10 @@ async fn thread_outcome(
     app: &AppState,
     view: Option<&ThreadView>,
     env: &voidwire_msg_protocol::Envelope,
+    via: Option<&Address>,
     now: u64,
     fresh: bool,
+    burst_taken: &mut bool,
 ) -> ApiResult<()> {
     let Some(t) = view else {
         return Err(ApiError::not_member(format!(
@@ -289,22 +310,74 @@ async fn thread_outcome(
     if let Scope::Unsupported(s) = &t.scope {
         return Err(ApiError::unsupported(format!("thread scope {s:?}")));
     }
-    if !app
+    let stake = matches!(t.scope, Scope::OuStake(_));
+    if via.is_some() && !stake {
+        return Err(ApiError::unsupported(format!(
+            "via names a route into an ou-stake thread; this thread's scope is {:?}",
+            t.thread.scope
+        )));
+    }
+    // A membership read here costs Sui reads, and anyone can ask for one:
+    // the sender's burst limit comes first (spec 7.2).
+    if stake && !*burst_taken {
+        app.limiter.take_burst(&env.sender, now).map_err(refused)?;
+        *burst_taken = true;
+    }
+    if let Some(why) = app
         .threads
-        .is_member(t, &env.sender, fresh)
+        .not_member(t, &env.sender, via, fresh)
         .await
         .map_err(ApiError::upstream)?
     {
-        return Err(ApiError::not_member(
-            "the sender isn't a member of this thread",
-        ));
+        return Err(ApiError::not_member(why));
     }
     check_key(app, t, env.key_version, now, fresh).await
 }
 
+fn refused(r: crate::limits::Refused) -> ApiError {
+    use crate::limits::Refused;
+    match r {
+        Refused::Messages { retry_after_s } => {
+            ApiError::rate_limited("too many messages from this address", retry_after_s)
+        }
+        Refused::DailyMessages { retry_after_s } => ApiError::rate_limited(
+            "daily message quota used up for this address",
+            retry_after_s,
+        ),
+        Refused::Bytes { retry_after_s } => {
+            ApiError::rate_limited("daily byte quota used up for this address", retry_after_s)
+        }
+        Refused::ThreadMessages { retry_after_s } => {
+            ApiError::rate_limited("too many messages in this thread", retry_after_s)
+        }
+    }
+}
+
+/// Step 8 on an `ou-stake` thread: any key version that holds a key and
+/// isn't stale, or is stale within the 5-minute grace (ADR 0001).
+async fn check_stake_key(app: &AppState, t: &ThreadView, kv: u32, fresh: bool) -> ApiResult<()> {
+    let Some(latest) = t.latest_key_version() else {
+        return Err(ApiError::stale_key(
+            "the thread has no key yet; rotate the key first",
+        ));
+    };
+    match app
+        .threads
+        .stake_key_refusal(t, kv, fresh)
+        .await
+        .map_err(ApiError::upstream)?
+    {
+        None => Ok(()),
+        Some(why) => Err(ApiError::stale_key(format!(
+            "{why}; send under a newer key version, or rotate the key"
+        ))
+        .with("latest_key_version", latest)),
+    }
+}
+
 /// Step 6: the latest key version, or the one before it for 60 seconds
 /// after a rotation. A version with no key (written by `leave`) can't be
-/// used.
+/// used. An `ou-stake` thread has its own rule.
 async fn check_key(
     app: &AppState,
     t: &ThreadView,
@@ -312,6 +385,9 @@ async fn check_key(
     now: u64,
     fresh: bool,
 ) -> ApiResult<()> {
+    if matches!(t.scope, Scope::OuStake(_)) {
+        return check_stake_key(app, t, kv, fresh).await;
+    }
     let Some(latest) = t.latest_key_version() else {
         return Err(ApiError::stale_key(
             "the thread has no key yet; rotate the key first",
@@ -393,7 +469,16 @@ async fn ingest(app: &AppState, headers: &HeaderMap, body: &[u8]) -> ApiResult<A
         EnvelopeError::Malformed(m) => ApiError::malformed(format!("envelope: {m}")),
     })?;
     let env = &e.envelope;
-    check_header(env)?;
+    let via_ok = app.threads.stake_enabled();
+    check_header(env, via_ok)?;
+    let via = if via_ok {
+        via_of(&env.ext).map_err(|x| match x {
+            ViaError::Unsupported(_) => ApiError::unsupported(x.to_string()),
+            _ => ApiError::malformed(x.to_string()),
+        })?
+    } else {
+        None
+    };
     if chunks.len() != env.chunks.len() {
         return Err(ApiError::bad_chunk(format!(
             "envelope lists {} chunks; the bundle has {}",
@@ -459,24 +544,22 @@ async fn ingest(app: &AppState, headers: &HeaderMap, body: &[u8]) -> ApiResult<A
 
     // 6, 7, 8. Home gateway, membership, key version. Filter tags (spec
     // 5.7) come from verified data only.
-    let (term, tags) = check_thread(app, env, now).await?;
+    let ThreadChecked {
+        term,
+        tags,
+        burst_taken,
+    } = check_thread(app, env, via.as_ref(), now).await?;
 
-    // 9. Quotas.
-    let remaining = app
-        .limiter
-        .take(&env.sender, bundle_bytes, now)
-        .map_err(|r| match r {
-            crate::limits::Refused::Messages { retry_after_s } => {
-                ApiError::rate_limited("too many messages from this address", retry_after_s)
-            }
-            crate::limits::Refused::DailyMessages { retry_after_s } => ApiError::rate_limited(
-                "daily message quota used up for this address",
-                retry_after_s,
-            ),
-            crate::limits::Refused::Bytes { retry_after_s } => {
-                ApiError::rate_limited("daily byte quota used up for this address", retry_after_s)
-            }
-        })?;
+    // 9. Quotas: the sender's, then the thread's (spec 7.7).
+    let remaining = if burst_taken {
+        app.limiter.take_daily(&env.sender, bundle_bytes, now)
+    } else {
+        app.limiter.take(&env.sender, bundle_bytes, now)
+    }
+    .map_err(refused)?;
+    app.limiter
+        .take_thread(&env.thread_id, now)
+        .map_err(refused)?;
 
     // 10. Assign seq, commit, publish.
     let position = match commit(app, &e, &envelope_digest, term, &chunks, &tags, now).await? {
